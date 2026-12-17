@@ -54,7 +54,11 @@ export interface AdvancedAssumptions {
   hoodRise: number
 }
 
-export type GeometryParams = FrameGeometry & AdvancedAssumptions & { saddleHeight: number }
+export type GeometryParams = FrameGeometry & AdvancedAssumptions & {
+  saddleHeight: number
+  /** Horizontal saddle offset from the seat tube axis. Positive is forward. */
+  saddleForeAft: number
+}
 
 export type AdvancedNumericField = 'tireWidth' | 'forkLength' | 'hoodForward' | 'hoodRise'
 
@@ -78,6 +82,7 @@ export const FIELD_LIMITS = {
   hoodForward: { min: 40, max: 110, step: 1 },
   hoodRise: { min: 0, max: 40, step: 1 },
   saddleHeight: { min: 500, max: 1000, step: 5 },
+  saddleForeAft: { min: -80, max: 80, step: 1 },
 } as const satisfies Record<string, { min: number; max: number; step: number }>
 
 export const FORK_OFFSET_COMMON_MIN = 40
@@ -170,6 +175,7 @@ export function solveGeometry(params: GeometryParams): GeometryResult {
     ['Hood forward offset', params.hoodForward],
     ['Hood rise', params.hoodRise],
     ['Saddle height', params.saddleHeight],
+    ['Saddle fore/aft', params.saddleForeAft],
   ]
 
   const invalidNumber = numericValues.find(([, value]) => !Number.isFinite(value))
@@ -354,43 +360,50 @@ export function solveGeometry(params: GeometryParams): GeometryResult {
     y: Math.max(params.seatTubeLength * 0.55, params.seatTubeLength - 35) * seatTubeDirection.y,
   }
 
-  // Saddle top sits on the seat tube axis. Its straight-line distance to the
-  // heel resting on top of the 6 o'clock pedal equals the saddle height target
+  // Saddle top sits horizontally offset by saddleForeAft from the seat tube
+  // axis. Positive fore/aft is forward. Its straight-line distance to the heel
+  // resting on top of the 6 o'clock pedal equals the saddle height target
   // (inseam by default). That heel contact point is PEDAL_STACK above the pedal
-  // spindle. With S(s) = s * (-cos STA, sin STA) and
+  // spindle. With S(s) = (-s cos STA + foreAft, s sin STA) and
   // P_heel = (0, -(crank - PEDAL_STACK)):
-  //   |S(s) - P_heel|^2 = s^2 + 2 s C sin(STA) + C^2 = target^2,
-  // where C = crank - PEDAL_STACK.
+  //   |S(s) - P_heel|^2 = s^2 + 2 s (C sin(STA) - foreAft cos(STA))
+  //                       + foreAft^2 + C^2 = target^2,
+  // where C = crank - PEDAL_STACK. Solving the quadratic for s gives:
+  //   s = foreAft cos(STA) - C sin(STA)
+  //       + sqrt(target^2 - (C cos(STA) + foreAft sin(STA))^2).
   const saddleReferenceDrop = Math.max(0, params.crankLength - PEDAL_STACK)
   const saddleRadicand =
-    params.saddleHeight ** 2 - (saddleReferenceDrop * cosPhi) ** 2
+    params.saddleHeight ** 2 -
+    (saddleReferenceDrop * cosPhi + params.saddleForeAft * sinPhi) ** 2
   if (saddleRadicand <= 0) {
     return {
       ok: false,
-      errors: ['Saddle height is too low for this seat tube angle and crank length. Raise the saddle height target or reduce the crank length.'],
+      errors: ['Saddle height is too low for this seat tube angle, crank length, and fore/aft offset. Raise the saddle height, reduce the fore/aft offset, or reduce the crank length.'],
     }
   }
 
   const seatTubeToSaddle =
-    -saddleReferenceDrop * sinPhi + Math.sqrt(saddleRadicand)
+    params.saddleForeAft * cosPhi -
+    saddleReferenceDrop * sinPhi +
+    Math.sqrt(saddleRadicand)
 
   if (seatTubeToSaddle <= 0) {
     return {
       ok: false,
-      errors: ['Saddle height target cannot place the saddle on the seat tube. Raise the saddle height target.'],
+      errors: ['Saddle height is too low for this fore/aft offset to place the saddle on the seat tube. Raise the saddle height or reduce the fore/aft offset.'],
     }
   }
 
   if (seatTubeToSaddle < params.seatTubeLength - 0.01) {
     return {
       ok: false,
-      errors: ['Saddle height puts the saddle below the seat tube top. Shorten the seat tube, raise the saddle height, or use a longer inseam.'],
+      errors: ['Saddle height and fore/aft put the saddle below the seat tube top. Shorten the seat tube, raise the saddle height, or use a longer inseam.'],
     }
   }
 
   const saddleTop: Vec2 = {
-    x: seatTubeToSaddle * seatTubeDirection.x,
-    y: seatTubeToSaddle * seatTubeDirection.y,
+    x: -seatTubeToSaddle * cosPhi + params.saddleForeAft,
+    y: seatTubeToSaddle * sinPhi,
   }
   const seatpostExposed = Math.max(0, seatTubeToSaddle - params.seatTubeLength)
   const clampDistance = Math.max(

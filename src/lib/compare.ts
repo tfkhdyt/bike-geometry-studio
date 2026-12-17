@@ -10,6 +10,7 @@ import { buildRiderModel, type RiderInputs, type RiderModel } from './fit'
 import {
   getActivePreset,
   getRiderError,
+  getTargetSaddleHeight,
   toGeometryParams,
   type PresetId,
   type SetupState,
@@ -26,6 +27,7 @@ export interface SavedSetup {
   advanced: AdvancedAssumptions
   rider: RiderInputs
   saddleOverride: number | null
+  saddleForeAftOverride: number | null
 }
 
 export type CompareSlots = Record<CompareSlotId, SavedSetup | null>
@@ -111,6 +113,7 @@ export function cloneSavedSetup(saved: SavedSetup): SavedSetup {
     advanced: { ...saved.advanced },
     rider: { ...saved.rider },
     saddleOverride: saved.saddleOverride,
+    saddleForeAftOverride: saved.saddleForeAftOverride,
   }
 }
 
@@ -120,6 +123,7 @@ export function toSavedSetup(state: SetupState): SavedSetup {
     advanced: { ...state.advanced },
     rider: { ...state.rider },
     saddleOverride: state.saddleOverride,
+    saddleForeAftOverride: state.saddleForeAftOverride,
   }
 }
 
@@ -129,6 +133,7 @@ export function savedSetupToState(saved: SavedSetup, units: UnitSystem = 'metric
     advanced: { ...saved.advanced },
     rider: { ...saved.rider },
     saddleOverride: saved.saddleOverride,
+    saddleForeAftOverride: saved.saddleForeAftOverride ?? null,
     units,
   }
 }
@@ -175,7 +180,14 @@ export function parseSavedSetup(raw: unknown): SavedSetup | null {
     saddleOverride = saddleRaw
   }
 
-  return { geometry, advanced, rider, saddleOverride }
+  const saddleForeAftRaw = raw.saddleForeAftOverride
+  let saddleForeAftOverride: number | null = null
+  if (saddleForeAftRaw !== null && saddleForeAftRaw !== undefined) {
+    if (!inLimit(saddleForeAftRaw, FIELD_LIMITS.saddleForeAft)) return null
+    saddleForeAftOverride = saddleForeAftRaw
+  }
+
+  return { geometry, advanced, rider, saddleOverride, saddleForeAftOverride }
 }
 
 export function serializeCompareSlots(slots: CompareSlots): string | null {
@@ -207,7 +219,7 @@ export function getSavedSlotTitle(saved: SavedSetup): string {
 }
 
 export function getSavedSlotSummary(saved: SavedSetup, units: UnitSystem): string {
-  const targetSaddle = saved.saddleOverride ?? saved.rider.inseam
+  const targetSaddle = getTargetSaddleHeight(savedSetupToState(saved, units))
   return `${formatRiderHeight(saved.rider.height, units)} rider · ${formatFitLength(targetSaddle, units)} saddle · ${formatFitLength(saved.geometry.wheelbase, units)} wheelbase`
 }
 

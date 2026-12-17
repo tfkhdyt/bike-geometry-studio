@@ -38,6 +38,7 @@ describe('wheel standards and limits', () => {
     expect(FIELD_LIMITS.riderHeight).toEqual({ min: 1400, max: 2200, step: 10 })
     expect(FIELD_LIMITS.riderInseam).toEqual({ min: 600, max: 1100, step: 10 })
     expect(FIELD_LIMITS.saddleHeight).toEqual({ min: 500, max: 1000, step: 5 })
+    expect(FIELD_LIMITS.saddleForeAft).toEqual({ min: -80, max: 80, step: 1 })
   })
 })
 
@@ -52,8 +53,8 @@ describe('solveGeometry for the accepted presets', () => {
     expect(g.forkOffset).toBeCloseTo(45.09, 1)
     expect(g.stack).toBeCloseTo(554.1, 1)
     expect(g.reach).toBeCloseTo(390.87, 1)
-    expect(g.seatTubeToSaddle).toBeCloseTo(654.83, 1)
-    expect(g.seatpostExposed).toBeCloseTo(94.83, 1)
+    expect(g.seatTubeToSaddle).toBeCloseTo(647.85, 1)
+    expect(g.seatpostExposed).toBeCloseTo(87.85, 1)
     expect(g.warnings).toEqual([])
   })
 
@@ -132,6 +133,11 @@ describe('solveGeometry for the accepted presets', () => {
         x: 0,
         y: -params.crankLength + PEDAL_STACK,
       }
+      expect(g.saddleTop.x).toBeCloseTo(
+        -g.seatTubeToSaddle * Math.cos(phi) + params.saddleForeAft,
+        6,
+      )
+      expect(g.saddleTop.y).toBeCloseTo(g.seatTubeToSaddle * Math.sin(phi), 6)
       const saddleToHeel = Math.hypot(
         g.saddleTop.x - heelOnPedalReference.x,
         g.saddleTop.y - heelOnPedalReference.y,
@@ -155,7 +161,32 @@ describe('solveGeometry for the accepted presets', () => {
     if (!result.ok) return
     const g = result.geometry
     expect(Math.hypot(g.saddleTop.x, g.saddleTop.y + 172.5 - PEDAL_STACK)).toBeCloseTo(860, 6)
-    expect(g.seatpostExposed).toBeGreaterThan(94)
+    expect(g.seatpostExposed).toBeGreaterThan(87)
+  })
+
+  it('shifts the saddle fore and aft while keeping the saddle-height constraint', () => {
+    const forward = solveGeometry(solvedParams({ saddleForeAft: 20 }))
+    const neutral = solveGeometry(solvedParams({ saddleForeAft: 0 }))
+    const rearward = solveGeometry(solvedParams({ saddleForeAft: -20 }))
+    expect(forward.ok && neutral.ok && rearward.ok).toBe(true)
+    if (!forward.ok || !neutral.ok || !rearward.ok) return
+
+    const phi = paramsForPreset('road').seatTubeAngle * DEG
+    expect(forward.geometry.saddleTop.x).toBeGreaterThan(neutral.geometry.saddleTop.x)
+    expect(neutral.geometry.saddleTop.x).toBeGreaterThan(rearward.geometry.saddleTop.x)
+    for (const [result, foreAft] of [
+      [forward, 20],
+      [neutral, 0],
+      [rearward, -20],
+    ] as const) {
+      expect(result.geometry.saddleTop.x).toBeCloseTo(
+        -result.geometry.seatTubeToSaddle * Math.cos(phi) + foreAft,
+        6,
+      )
+      expect(
+        Math.hypot(result.geometry.saddleTop.x, result.geometry.saddleTop.y + 172.5 - PEDAL_STACK),
+      ).toBeCloseTo(810, 6)
+    }
   })
 
   it('does not depend on tire width for stack or reach', () => {

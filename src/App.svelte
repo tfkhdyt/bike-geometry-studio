@@ -34,6 +34,7 @@
     createDefaultState,
     getActivePreset,
     getPreset,
+    getMaxSaddleHeight,
     getRiderError,
     getTargetSaddleHeight,
     toGeometryParams,
@@ -94,8 +95,11 @@
     activePreset?.summary ?? 'Edited from a preset, inputs no longer match a saved setup',
   )
 
+  const maxSaddleHeight = $derived(getMaxSaddleHeight(setup))
   const targetSaddle = $derived(getTargetSaddleHeight(setup))
+  const targetSaddleForeAft = $derived(geometryParams.saddleForeAft)
   const saddleOverrideActive = $derived(setup.saddleOverride !== null)
+  const saddleForeAftOverrideActive = $derived(setup.saddleForeAftOverride !== null)
   // Display crank angle clockwise from forward (0 forward, 90 bottom, 180 back, 270 top).
   const crankDisplay = $derived(
     Math.min(359, Math.floor((((-crankAngle % 360) + 360) % 360)))
@@ -210,6 +214,12 @@
     }
   })
 
+  $effect(() => {
+    if (setup.saddleOverride !== null && setup.saddleOverride > maxSaddleHeight) {
+      setup.saddleOverride = maxSaddleHeight
+    }
+  })
+
   onDestroy(() => {
     if (copyTimer) clearTimeout(copyTimer)
   })
@@ -234,11 +244,19 @@
   }
 
   function setSaddleOverride(value: number): void {
-    setup.saddleOverride = value
+    setup.saddleOverride = Math.min(value, maxSaddleHeight)
   }
 
   function resetSaddleToInseam(): void {
     setup.saddleOverride = null
+  }
+
+  function setSaddleForeAftOverride(value: number): void {
+    setup.saddleForeAftOverride = value
+  }
+
+  function resetSaddleForeAftToKops(): void {
+    setup.saddleForeAftOverride = null
   }
 
   function setUnits(units: UnitSystem): void {
@@ -728,6 +746,7 @@
               label="Saddle height"
               value={targetSaddle}
               {...FIELD_LIMITS.saddleHeight}
+              max={maxSaddleHeight}
               kind="rider"
               units={setup.units}
               badge={saddleOverrideActive ? 'Override' : 'Auto'}
@@ -739,6 +758,23 @@
                   : 'Heel on 6 o’clock pedal; follows inseam'
               }
               onchange={setSaddleOverride}
+            />
+            <InputField
+              id="saddle-fore-aft"
+              label="Saddle fore/aft"
+              value={targetSaddleForeAft}
+              {...FIELD_LIMITS.saddleForeAft}
+              kind="bike"
+              units={setup.units}
+              badge={saddleForeAftOverrideActive ? 'Override' : 'KOPS'}
+              actionLabel={saddleForeAftOverrideActive ? 'KOPS (auto)' : null}
+              onaction={resetSaddleForeAftToKops}
+              hint={
+                saddleForeAftOverrideActive
+                  ? 'Manual; positive is forward. Auto aligns knee over 3 o’clock pedal'
+                  : 'Positive is forward; knee over pedal spindle at 3 o’clock'
+              }
+              onchange={setSaddleForeAftOverride}
             />
 
             <div class="derived-block">

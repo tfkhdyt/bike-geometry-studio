@@ -1,5 +1,5 @@
-import type { AdvancedAssumptions, FrameGeometry, GeometryParams } from './geometry'
-import type { RiderInputs } from './fit'
+import { FIELD_LIMITS, type AdvancedAssumptions, type FrameGeometry, type GeometryParams } from './geometry'
+import { solveKopsForeAft, solveMaxSaddleHeight, type RiderInputs } from './fit'
 import type { UnitSystem } from './units'
 
 export type PresetId = 'road' | 'endurance' | 'gravel'
@@ -10,6 +10,8 @@ export interface SetupState {
   rider: RiderInputs
   /** Millimetres from saddle top to the heel resting on the 6 o'clock pedal. Null means follow inseam. */
   saddleOverride: number | null
+  /** Millimetres forward of the seat tube axis. Null means KOPS. */
+  saddleForeAftOverride: number | null
   units: UnitSystem
 }
 
@@ -130,6 +132,7 @@ export function presetToState(preset: PresetDefinition, units: UnitSystem = 'met
     advanced: cloneAdvanced(preset.advanced),
     rider: cloneRider(preset.rider),
     saddleOverride: null,
+    saddleForeAftOverride: null,
     units,
   }
 }
@@ -142,8 +145,37 @@ export function applyPreset(state: SetupState, preset: PresetDefinition): SetupS
   return presetToState(preset, state.units)
 }
 
+/** Highest allowed saddle height where the leg stays reachable at the bottom pedal. */
+export function getMaxSaddleHeight(state: SetupState): number {
+  const max = solveMaxSaddleHeight(
+    {
+      seatTubeAngle: state.geometry.seatTubeAngle,
+      crankLength: state.geometry.crankLength,
+      saddleForeAft: state.saddleForeAftOverride,
+    },
+    state.rider,
+  )
+  return Math.min(
+    FIELD_LIMITS.saddleHeight.max,
+    Math.max(FIELD_LIMITS.saddleHeight.min, max),
+  )
+}
+
 export function getTargetSaddleHeight(state: SetupState): number {
-  return state.saddleOverride ?? state.rider.inseam
+  const target = state.saddleOverride ?? state.rider.inseam
+  return Math.min(target, getMaxSaddleHeight(state))
+}
+
+export function getEffectiveSaddleForeAft(state: SetupState): number {
+  if (state.saddleForeAftOverride !== null) return state.saddleForeAftOverride
+  return solveKopsForeAft(
+    {
+      ...state.geometry,
+      ...state.advanced,
+      saddleHeight: getTargetSaddleHeight(state),
+    },
+    state.rider,
+  )
 }
 
 export function toGeometryParams(state: SetupState): GeometryParams {
@@ -151,6 +183,7 @@ export function toGeometryParams(state: SetupState): GeometryParams {
     ...state.geometry,
     ...state.advanced,
     saddleHeight: getTargetSaddleHeight(state),
+    saddleForeAft: getEffectiveSaddleForeAft(state),
   }
 }
 
@@ -178,7 +211,7 @@ function riderMatches(a: RiderInputs, b: RiderInputs): boolean {
 }
 
 export function getActivePresetId(state: SetupState): PresetId | null {
-  if (state.saddleOverride !== null) return null
+  if (state.saddleOverride !== null || state.saddleForeAftOverride !== null) return null
   const match = PRESETS.find(
     (preset) =>
       geometryMatches(state.geometry, preset.geometry) &&

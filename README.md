@@ -26,13 +26,14 @@ The production build uses relative asset paths, so `dist/` works from any static
 - Presets: Road race, Endurance, and Gravel. Each preset sets geometry, rider, and advanced assumptions.
 - Edits switch the active label to Custom.
 - Metric and imperial display. Values round-trip through canonical millimetres.
-- Advanced assumptions for wheel standard, tire width, fork length, hood offsets, and saddle height override.
+- Advanced assumptions for wheel standard, tire width, fork length, hood offsets, and saddle height and fore/aft overrides. Saddle fore/aft defaults to KOPS (knee over pedal spindle). Saddle height stops at the height where the leg is straight at the bottom pedal.
 - Solved fork offset, wheel radius, stack, and reach.
 - Inline SVG side elevation with wheels, frame, fork, drivetrain, drop bar, saddle, ground line, and dimension callouts.
 - Fixed drawing frame and scale. Changing inputs, rider size, callouts, presets, or comparison side never rescales the bike or rider. Editor and comparison drawings share the same pixel scale at each layout width, and slots A and B always render at identical scale.
 - Sticky side elevation on desktop. The stage stays 16 px from the top while you scroll the controls, including the expanded Advanced assumptions panel.
-- Populated fit cards: bar drop, saddle-to-hood reach, knee angle at bottom, hip angle at top, back angle, elbow angle, and saddle height.
+- Populated fit cards: bar drop, saddle-to-hood reach, knee angle at bottom, hip angle at top, back angle, elbow angle, saddle height, and saddle fore/aft.
 - Saddle height equals the distance from saddle top to the heel resting on the 6 o'clock pedal. The pedaling animation instead places the metatarsal (ball of the foot) on top of the pedal at every crank angle.
+- Saddle fore/aft shifts the saddle horizontally from the seat tube axis. By default it solves to KOPS: the knee sits over the pedal spindle with the forward crank horizontal at 3 o'clock and the metatarsal on the pedal.
 - Pedaling animation with play/pause, cadence from 40 to 120 rpm, and a crank angle scrubber.
 - URL state for sharing. The exact default setup uses a clean URL.
 - Saved compare slots A and B. Save two setups, compare both drawings, and view an input, assumption, and outcome diff table. Saved slots persist in this browser's local storage.
@@ -98,21 +99,24 @@ On desktop (viewport width 941 px or more and height 600 px or more):
 - Canvas height uses `min(46vw, 100vh - 170px)` within its clamp on desktop, so the sticky stage fits inside the viewport. Editor and comparison canvases use the same height rules, so scale parity is unchanged.
 - Below 941 px width, the workspace stacks into one column and sticky positioning is off.
 
-### Saddle height
+### Saddle height and fore/aft
 
 Saddle height is the straight-line distance from the saddle top to the heel resting on top of the 6 o'clock pedal. By default it equals the rider's inseam.
 
-The pedal platform top sits `PEDAL_STACK = 12 mm` above the pedal spindle. At 6 o'clock with the heel on the pedal, the heel contact point is `(0, -crankLength + PEDAL_STACK)` relative to the BB. The saddle top stays on the seat tube axis. At distance `s` from the BB:
+The pedal platform top sits `PEDAL_STACK = 12 mm` above the pedal spindle. At 6 o'clock with the heel on the pedal, the heel contact point is `(0, -crankLength + PEDAL_STACK)` relative to the BB. The saddle top sits horizontally offset by `foreAft` from the seat tube axis, with positive values forward. At seat-tube distance `s` from the BB:
 
 ```text
 C = crankLength - PEDAL_STACK
+S(s) = (-s * cos(STA) + foreAft, s * sin(STA))
 |S(s) - (0, -C)| = saddleHeight
-s = -C * sin(STA) + sqrt(saddleHeight^2 - (C * cos(STA))^2)
+s = foreAft * cos(STA) - C * sin(STA) + sqrt(saddleHeight^2 - (C * cos(STA) + foreAft * sin(STA))^2)
 ```
 
-If `s` is below the seat tube top, the app stops and explains that the saddle cannot sit inside the frame.
+If the radicand is not positive, the app stops with a saddle height and fore/aft error. If `s` is below the seat tube top, the app stops and explains that the saddle cannot sit inside the frame.
 
-The Advanced assumptions panel can override saddle height. The override stops following inseam until you press Auto (inseam) or Reset.
+The Advanced assumptions panel can override saddle height. The override stops following inseam until you press Auto (inseam) or Reset. The saddle height is capped where the leg reaches the 6 o'clock pedal with a straight knee (180°). The cap uses the rider's leg lengths, seat tube angle, crank length, and effective saddle fore/aft. If fore/aft follows KOPS, the cap and KOPS offset solve together. The slider, number field, URL decode, and saved compare summary all respect this cap.
+
+The Advanced assumptions panel can also override saddle fore/aft. By default, saddle fore/aft solves to KOPS: the knee sits over the pedal spindle with the forward crank horizontal at 3 o'clock (crank angle 0) and the metatarsal on the pedal. The solve keeps the saddle-height constraint and finds the offset where the knee x-coordinate equals the pedal spindle x-coordinate. A manual override stops following KOPS until you press KOPS (auto) or Reset.
 
 ### Rider model and foot contact
 
@@ -138,7 +142,7 @@ Two foot placements use the same foot dimensions:
 - **Saddle-height reference, heel on pedal**: the heel sole point rests on the pedal platform top. The ankle sits `heelBack` ahead of the pedal spindle and `PEDAL_STACK + ankleHeight` above it.
 - **Riding and pedaling pose, metatarsal on pedal**: the metatarsal sole point rests on the pedal platform top. The ankle sits `metatarsalAhead` behind the pedal spindle and `PEDAL_STACK + ankleHeight` above it. The heel trails behind the pedal.
 
-The pedaling animation keeps the sole horizontal and places the metatarsal directly over the pedal spindle at every crank angle. Fit cards use this riding pose. The saddle-height calculation uses the heel-on-pedal reference, so inseam equals saddle-top to heel-on-pedal distance while the animation shows the ball of the foot on the pedal.
+The pedaling animation keeps the sole horizontal and places the metatarsal directly over the pedal spindle at every crank angle. Fit cards use this riding pose. The saddle-height calculation uses the heel-on-pedal reference, so inseam equals saddle-top to heel-on-pedal distance while the animation shows the ball of the foot on the pedal. KOPS uses the riding pose at crank angle 0 (3 o'clock) and solves saddle fore/aft until the knee sits over the pedal spindle.
 
 Knees and elbows use planar two-bone inverse kinematics. The near leg follows the crank; the far leg follows the opposite crank angle and draws in a lighter tone.
 
@@ -154,7 +158,7 @@ Shoulder position is a posture estimate. The solver scans back angles from 5° t
 | Elbow angle | 140° to 170° |
 | Bar drop | 0 to 100 mm |
 
-Knee and elbow angles are included angles where 180° is straight. A negative bar drop means the bars sit above the saddle. Saddle height and saddle-to-hood reach have no range.
+Knee and elbow angles are included angles where 180° is straight. A negative bar drop means the bars sit above the saddle. Saddle height, saddle fore/aft, and saddle-to-hood reach have no range.
 
 Fit numbers are estimates from 2D geometry and generic body proportions. They are not medical or professional bike-fit advice.
 
@@ -184,13 +188,13 @@ The Compare bar above the workspace saves up to two setup snapshots:
 2. Change any inputs or choose another preset, then press **Save current** in slot **B**.
 3. Press **Compare A + B** to open the comparison view.
 
-Each slot stores all 12 frame and cockpit inputs, the 2 rider inputs, the advanced assumptions, and any saddle height override. The active unit system is not stored with a slot; the comparison always renders in the current display units.
+Each slot stores all 12 frame and cockpit inputs, the 2 rider inputs, the advanced assumptions, and any saddle height or saddle fore/aft override. The active unit system is not stored with a slot; the comparison always renders in the current display units.
 
 - **Slots:** A filled slot has **Load**, **Replace**, and clear actions. **Load** copies the snapshot into the editor. **Replace** overwrites the slot with the current editor setup. Clear removes the slot.
 - **Save gating:** **Save current** and **Replace** are disabled while the current editor setup has a geometry error. Previously saved valid slots can still be compared.
 - **Persistence:** Slots survive reloads through `localStorage` under `bike-geometry-studio.compare.v1`. They are local to this browser and are not included in Copy link URLs. Reset resets the editor setup only; it does not clear saved slots.
 - **Compare view:** Both drawings share one fixed world frame, the same canvas height, one playback toolbar, crank angle, cadence, and Dimensions toggle. The two setups therefore render at identical scale. Each drawing has its own **Edit A** or **Edit B** button, which loads that snapshot into the editor and returns to editing.
-- **Tables:** Three tables compare **Frame and rider inputs** (14 rows), **Assumptions** (5 rows), and **Solved geometry and fit** (11 rows). Each row shows A, B, and delta (B minus A) in the active display units. Changed rows are highlighted; unchanged rows show "same".
+- **Tables:** Three tables compare **Frame and rider inputs** (14 rows), **Assumptions** (5 rows), and **Solved geometry and fit** (12 rows). Each row shows A, B, and delta (B minus A) in the active display units. Changed rows are highlighted; unchanged rows show "same".
 - **Errors:** If a stored snapshot no longer solves, its drawing shows an error panel, the solved outcome rows show `n/a`, and the other snapshot still renders its drawing.
 
 ## Project layout
@@ -201,9 +205,9 @@ src/
   app.css                        Design tokens, layout, SVG styles, responsive rules
   main.ts                        Font and stylesheet imports, mount
   lib/
-    geometry.ts                  Frame types, limits, wheel standards, solver
-    fit.ts                       Body model, IK, pose, fit metrics
-    setup.ts                     Presets, setup state, preset matching
+    geometry.ts                  Frame types, limits, wheel standards, solver, saddle fore/aft
+    fit.ts                       Body model, IK, pose, fit metrics, KOPS solver, saddle height cap
+    setup.ts                     Presets, setup state, preset matching, fore/aft resolution
     compare.ts                   Saved slots, validation, storage parsing, compare sides
     units.ts                     Display specs, converters, formatters
     urlState.ts                  Query string encode and decode

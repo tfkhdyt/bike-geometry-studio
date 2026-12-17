@@ -209,6 +209,7 @@
       makeRow('angle', 'backAngle', 'Back angle', metricA('backAngle'), metricB('backAngle'), true),
       makeRow('angle', 'elbowAngle', 'Elbow angle', metricA('elbowAngle'), metricB('elbowAngle'), true),
       makeRow('length', 'saddleHeight', 'Saddle height', metricA('saddleHeight'), metricB('saddleHeight'), true),
+      makeRow('length', 'saddleForeAft', 'Saddle fore/aft', metricA('saddleForeAft'), metricB('saddleForeAft'), true),
     ]
   })
 

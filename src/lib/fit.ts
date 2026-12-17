@@ -1,4 +1,12 @@
-import { DEG, PEDAL_STACK, RAD, type BikeGeometry, type Vec2 } from './geometry'
+import {
+  DEG,
+  FIELD_LIMITS,
+  PEDAL_STACK,
+  RAD,
+  type BikeGeometry,
+  type GeometryParams,
+  type Vec2,
+} from './geometry'
 import { clamp } from './units'
 
 export interface RiderInputs {
@@ -24,6 +32,7 @@ export type FitMetricId =
   | 'backAngle'
   | 'elbowAngle'
   | 'saddleHeight'
+  | 'saddleForeAft'
 
 export type FitStatus = 'neutral' | 'ok' | 'hint'
 
@@ -277,6 +286,201 @@ export function pedalPosition(crankLength: number, crankDeg: number): Vec2 {
   return { x: crankLength * Math.cos(rad), y: crankLength * Math.sin(rad) }
 }
 
+/** Saddle top position for a target saddle height and fore/aft offset. */
+function saddleTopAt(
+  seatTubeAngle: number,
+  crankLength: number,
+  saddleForeAft: number,
+  saddleHeight: number,
+): Vec2 | null {
+  const phi = seatTubeAngle * DEG
+  const cosPhi = Math.cos(phi)
+  const sinPhi = Math.sin(phi)
+  const referenceDrop = Math.max(0, crankLength - PEDAL_STACK)
+  const radicand =
+    saddleHeight ** 2 - (referenceDrop * cosPhi + saddleForeAft * sinPhi) ** 2
+  if (radicand <= 0) return null
+  const seatTubeToSaddle =
+    saddleForeAft * cosPhi - referenceDrop * sinPhi + Math.sqrt(radicand)
+  if (seatTubeToSaddle <= 0) return null
+  return {
+    x: -seatTubeToSaddle * cosPhi + saddleForeAft,
+    y: seatTubeToSaddle * sinPhi,
+  }
+}
+
+function solveKopsForeAftAt(
+  seatTubeAngle: number,
+  crankLength: number,
+  saddleHeight: number,
+  rider: RiderInputs,
+  body = buildBodyProportions(rider),
+): number {
+  const pedal = pedalPosition(crankLength, 0)
+  const ankle: Vec2 = {
+    x: pedal.x + body.ankleOffset.x,
+    y: pedal.y + body.ankleOffset.y,
+  }
+
+  const kneeError = (foreAft: number): number | null => {
+    const saddleTop = saddleTopAt(seatTubeAngle, crankLength, foreAft, saddleHeight)
+    if (!saddleTop) return null
+    const hip: Vec2 = {
+      x: saddleTop.x + body.hipOffset.x,
+      y: saddleTop.y + body.hipOffset.y,
+    }
+    const ik = solveTwoBone(hip, ankle, body.thigh, body.shin, 1)
+    return ik.joint.x - pedal.x
+  }
+
+  const { min, max } = FIELD_LIMITS.saddleForeAft
+  const errorAtMin = kneeError(min)
+  const errorAtMax = kneeError(max)
+  if (errorAtMin === null || errorAtMax === null) return 0
+  if (errorAtMin >= 0) return min
+  if (errorAtMax <= 0) return max
+
+  let lo: number = min
+  let hi: number = max
+  for (let i = 0; i < 60; i += 1) {
+    const mid = (lo + hi) / 2
+    const error = kneeError(mid)
+    if (error === null) return mid
+    if (error > 0) hi = mid
+    else lo = mid
+  }
+  return (lo + hi) / 2
+}
+
+/**
+ * Solve the saddle fore/aft offset that puts the knee over the pedal spindle
+ * with the forward crank horizontal (3 o'clock, crankDeg 0) and the metatarsal
+ * on the pedal. Positive fore/aft is forward of the seat tube axis.
+ */
+export function solveKopsForeAft(
+  params: Omit<GeometryParams, 'saddleForeAft'>,
+  rider: RiderInputs,
+): number {
+  const inputs = [
+    params.seatTubeAngle,
+    params.crankLength,
+    params.saddleHeight,
+    rider.height,
+    rider.inseam,
+  ]
+  if (!inputs.every((value) => Number.isFinite(value))) return 0
+  if (params.seatTubeAngle <= 0 || params.seatTubeAngle >= 90) return 0
+
+  return solveKopsForeAftAt(
+    params.seatTubeAngle,
+    params.crankLength,
+    params.saddleHeight,
+    rider,
+  )
+}
+
+export interface MaxSaddleHeightParams {
+  seatTubeAngle: number
+  crankLength: number
+  /** Fixed fore/aft offset. Omit or set null to follow KOPS. */
+  saddleForeAft?: number | null
+}
+
+/**
+ * Highest saddle height where the riding leg can still reach the bottom pedal
+ * at 6 o'clock. At the returned height the knee is straight (180 degrees).
+ * When fore/aft follows KOPS, the solver accounts for the KOPS offset at each
+ * candidate height.
+ */
+export function solveMaxSaddleHeight(
+  params: MaxSaddleHeightParams,
+  rider: RiderInputs,
+): number {
+  const inputs = [
+    params.seatTubeAngle,
+    params.crankLength,
+    rider.height,
+    rider.inseam,
+  ]
+  const fixedForeAft = params.saddleForeAft ?? null
+  if (!inputs.every((value) => Number.isFinite(value))) {
+    return FIELD_LIMITS.saddleHeight.max
+  }
+  if (
+    params.seatTubeAngle <= 0 ||
+    params.seatTubeAngle >= 90 ||
+    params.crankLength <= 0 ||
+    rider.height <= 0 ||
+    rider.inseam <= 0 ||
+    (fixedForeAft !== null && !Number.isFinite(fixedForeAft))
+  ) {
+    return FIELD_LIMITS.saddleHeight.max
+  }
+
+  const body = buildBodyProportions(rider)
+  const legReach = body.thigh + body.shin
+  if (!(legReach > 0)) return FIELD_LIMITS.saddleHeight.max
+
+  const bottomPedal = pedalPosition(params.crankLength, 270)
+  const bottomAnkle: Vec2 = {
+    x: bottomPedal.x + body.ankleOffset.x,
+    y: bottomPedal.y + body.ankleOffset.y,
+  }
+
+  const reachableAt = (saddleHeight: number): boolean => {
+    const foreAft =
+      fixedForeAft ??
+      solveKopsForeAftAt(
+        params.seatTubeAngle,
+        params.crankLength,
+        saddleHeight,
+        rider,
+        body,
+      )
+    if (!Number.isFinite(foreAft)) return false
+    const saddleTop = saddleTopAt(
+      params.seatTubeAngle,
+      params.crankLength,
+      foreAft,
+      saddleHeight,
+    )
+    if (!saddleTop) return false
+    const hip: Vec2 = {
+      x: saddleTop.x + body.hipOffset.x,
+      y: saddleTop.y + body.hipOffset.y,
+    }
+    return distance(hip, bottomAnkle) <= legReach + 1e-9
+  }
+
+  let lo = Math.min(FIELD_LIMITS.saddleHeight.min, rider.inseam)
+  let hi = Math.max(
+    FIELD_LIMITS.saddleHeight.max * 2,
+    rider.inseam * 2,
+    legReach * 2,
+  )
+
+  if (!reachableAt(lo)) {
+    let found: number | null = null
+    for (let height = lo; height <= hi; height += 10) {
+      if (reachableAt(height)) {
+        found = height
+        break
+      }
+    }
+    if (found === null) return FIELD_LIMITS.saddleHeight.min
+    lo = found
+  }
+
+  while (reachableAt(hi) && hi < 1_000_000) hi *= 2
+  for (let i = 0; i < 80; i += 1) {
+    const mid = (lo + hi) / 2
+    if (reachableAt(mid)) lo = mid
+    else hi = mid
+  }
+
+  return Math.floor(lo * 100) / 100
+}
+
 function legAt(
   hip: Vec2,
   crankLength: number,
@@ -409,6 +613,14 @@ export function buildRiderModel(bike: BikeGeometry, rider: RiderInputs): RiderMo
       value: saddleHeight,
       unit: 'length',
       note: 'Saddle top to heel on 6 o’clock pedal',
+      status: 'neutral',
+    },
+    {
+      id: 'saddleForeAft',
+      label: 'Saddle fore/aft',
+      value: bike.params.saddleForeAft,
+      unit: 'length',
+      note: 'Positive forward of seat tube axis',
       status: 'neutral',
     },
   ]

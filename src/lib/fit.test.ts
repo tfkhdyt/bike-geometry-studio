@@ -7,12 +7,21 @@ import {
   buildRiderModel,
   distance,
   pedalPosition,
+  solveKopsForeAft,
+  solveMaxSaddleHeight,
   solveTwoBone,
   type FitMetricId,
   type RiderModel,
 } from './fit'
-import { PEDAL_STACK, solveGeometry } from './geometry'
-import { getPreset, presetToState, toGeometryParams, type PresetId } from './setup'
+import { FIELD_LIMITS, PEDAL_STACK, solveGeometry } from './geometry'
+import {
+  getMaxSaddleHeight,
+  getPreset,
+  getTargetSaddleHeight,
+  presetToState,
+  toGeometryParams,
+  type PresetId,
+} from './setup'
 
 function modelForPreset(id: PresetId): RiderModel {
   const state = presetToState(getPreset(id))
@@ -127,22 +136,81 @@ describe('fit model for the accepted presets', () => {
     }
   })
 
+  it('limits saddle height so the leg is straight but reachable at the bottom pedal', () => {
+    for (const id of ['road', 'endurance', 'gravel'] as const) {
+      const state = presetToState(getPreset(id))
+      const max = getMaxSaddleHeight(state)
+      expect(max).toBeGreaterThan(state.rider.inseam)
+      expect(max).toBeLessThan(FIELD_LIMITS.saddleHeight.max)
+
+      state.saddleOverride = max
+      const result = solveGeometry(toGeometryParams(state))
+      if (!result.ok) throw new Error(result.errors.join(' '))
+      const model = buildRiderModel(result.geometry, state.rider)
+      expect(model.flags.legsUnreachableAtBottom).toBe(false)
+      const knee = metric(model, 'kneeBottom')
+      expect(knee.value).toBeGreaterThan(179)
+      expect(knee.value).toBeLessThanOrEqual(180)
+
+      const nextHeight = max + 1
+      const params = {
+        ...toGeometryParams(state),
+        saddleHeight: nextHeight,
+        saddleForeAft: solveKopsForeAft(
+          {
+            ...toGeometryParams(state),
+            saddleHeight: nextHeight,
+          },
+          state.rider,
+        ),
+      }
+      const beyond = solveGeometry(params)
+      if (!beyond.ok) throw new Error(beyond.errors.join(' '))
+      const beyondModel = buildRiderModel(beyond.geometry, state.rider)
+      expect(beyondModel.flags.legsUnreachableAtBottom).toBe(true)
+    }
+  })
+
+  it('clamps saddle overrides to the reachable maximum and respects fixed fore/aft', () => {
+    const state = presetToState(getPreset('road'))
+    const autoMax = getMaxSaddleHeight(state)
+    expect(autoMax).toBeCloseTo(853.14, 0)
+    expect(
+      solveMaxSaddleHeight(
+        { seatTubeAngle: 73.5, crankLength: 172.5, saddleForeAft: null },
+        state.rider,
+      ),
+    ).toBeCloseTo(autoMax, 6)
+
+    state.saddleOverride = 1000
+    expect(getTargetSaddleHeight(state)).toBeCloseTo(autoMax, 6)
+    expect(toGeometryParams(state).saddleHeight).toBeCloseTo(autoMax, 6)
+
+    state.saddleForeAftOverride = 12
+    const fixedMax = getMaxSaddleHeight(state)
+    expect(fixedMax).toBeCloseTo(854.85, 1)
+    expect(fixedMax).toBeLessThan(autoMax + 2)
+
+    state.rider.inseam = 700
+    expect(getMaxSaddleHeight(state)).toBeLessThan(fixedMax)
+  })
+
   it('matches road race bar drop and the upright endurance and gravel bars', () => {
     const road = modelForPreset('road')
     const endurance = modelForPreset('endurance')
     const gravel = modelForPreset('gravel')
 
     const roadDrop = metric(road, 'barDrop')
-    expect(roadDrop.value).toBeCloseTo(35.6, 1)
+    expect(roadDrop.value).toBeCloseTo(28.9, 1)
     expect(roadDrop.status).toBe('ok')
 
     const enduranceDrop = metric(endurance, 'barDrop')
-    expect(enduranceDrop.value).toBeCloseTo(-24.6, 1)
+    expect(enduranceDrop.value).toBeCloseTo(-31.1, 1)
     expect(enduranceDrop.status).toBe('hint')
     expect(enduranceDrop.hint).toBe('Bars sit above saddle')
 
     const gravelDrop = metric(gravel, 'barDrop')
-    expect(gravelDrop.value).toBeCloseTo(-20.6, 1)
+    expect(gravelDrop.value).toBeCloseTo(-27.8, 1)
     expect(gravelDrop.status).toBe('hint')
     expect(gravelDrop.hint).toBe('Bars sit above saddle')
 
@@ -150,14 +218,43 @@ describe('fit model for the accepted presets', () => {
     expect(metric(road, 'reach').status).toBe('neutral')
   })
 
+  it('defaults saddle fore/aft to KOPS with the knee over the 3 o’clock pedal spindle', () => {
+    for (const id of ['road', 'endurance', 'gravel'] as const) {
+      const state = presetToState(getPreset(id))
+      const model = modelForPreset(id)
+      const pose = model.poseAt(0)
+      expect(pose.near.pedal.x).toBeCloseTo(model.bike.params.crankLength, 6)
+      expect(pose.near.pedal.y).toBeCloseTo(0, 6)
+      expect(pose.near.knee.x).toBeCloseTo(pose.near.pedal.x, 6)
+      const foreAft = metric(model, 'saddleForeAft')
+      expect(foreAft.value).toBeCloseTo(model.bike.params.saddleForeAft, 6)
+      expect(foreAft.value).toBeLessThan(0)
+      expect(foreAft.unit).toBe('length')
+      expect(foreAft.status).toBe('neutral')
+      expect(foreAft.note).toBe('Positive forward of seat tube axis')
+      expect(toGeometryParams(state).saddleForeAft).toBeCloseTo(foreAft.value, 6)
+    }
+  })
+
+  it('honors a manual saddle fore/aft override', () => {
+    const state = presetToState(getPreset('road'))
+    state.saddleForeAftOverride = 15
+    const result = solveGeometry(toGeometryParams(state))
+    if (!result.ok) throw new Error(result.errors.join(' '))
+    const model = buildRiderModel(result.geometry, state.rider)
+    expect(metric(model, 'saddleForeAft').value).toBe(15)
+    const pose = model.poseAt(0)
+    expect(pose.near.knee.x).toBeGreaterThan(pose.near.pedal.x)
+  })
+
   it('reports the expected solved angles for the road race preset', () => {
     const road = modelForPreset('road')
-    expect(metric(road, 'kneeBottom').value).toBeCloseTo(142.3, 1)
-    expect(metric(road, 'hipTop').value).toBeCloseTo(67.1, 1)
+    expect(metric(road, 'kneeBottom').value).toBeCloseTo(140.6, 1)
+    expect(metric(road, 'hipTop').value).toBeCloseTo(62.6, 1)
     expect(metric(road, 'hipTop').status).toBe('ok')
-    expect(metric(road, 'elbowAngle').value).toBeCloseTo(155.4, 0)
+    expect(metric(road, 'elbowAngle').value).toBeCloseTo(154.9, 1)
     expect(metric(road, 'elbowAngle').status).toBe('ok')
-    expect(metric(road, 'backAngle').value).toBeCloseTo(41.25, 1)
+    expect(metric(road, 'backAngle').value).toBeCloseTo(40.25, 2)
   })
 })
 

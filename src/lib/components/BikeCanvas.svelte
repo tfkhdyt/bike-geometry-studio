@@ -442,7 +442,7 @@
   })
 
   const drawingLabel = $derived(
-    `Side elevation of a bike with an animated rider. Wheelbase ${Math.round(g.params.wheelbase)} millimeters, fork offset ${round(g.forkOffset, 1)} millimeters, saddle height ${Math.round(Math.hypot(g.saddleTop.x, g.saddleTop.y + g.params.crankLength))} millimeters.`,
+    `Side elevation of a bike with an animated rider. Wheelbase ${Math.round(g.params.wheelbase)} millimeters, fork offset ${round(g.forkOffset, 1)} millimeters, saddle height ${Math.round(Math.hypot(g.saddleTop.x, g.saddleTop.y + g.params.crankLength - PEDAL_STACK))} millimeters.`,
   )
 </script>
 

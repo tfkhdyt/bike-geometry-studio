@@ -30,20 +30,24 @@ describe('saved setup snapshots', () => {
     const saved = toSavedSetup(state)
     expect(saved.geometry.seatTubeLength).toBe(560)
     expect(saved.saddleOverride).toBeNull()
+    expect(saved.saddleForeAftOverride).toBeNull()
 
     state.geometry.seatTubeLength = 620
     state.advanced.tireWidth = 45
     state.rider.height = 1900
     state.saddleOverride = 900
+    state.saddleForeAftOverride = 18
 
     expect(saved.geometry.seatTubeLength).toBe(560)
     expect(saved.advanced.tireWidth).toBe(28)
     expect(saved.rider.height).toBe(1750)
     expect(saved.saddleOverride).toBeNull()
+    expect(saved.saddleForeAftOverride).toBeNull()
 
     const restored = savedSetupToState(saved, 'imperial')
     expect(restored.units).toBe('imperial')
     expect(restored.geometry).toEqual(saved.geometry)
+    expect(restored.saddleForeAftOverride).toBeNull()
     restored.geometry.seatTubeLength = 500
     restored.advanced.tireWidth = 30
     restored.rider.height = 1600
@@ -55,10 +59,13 @@ describe('saved setup snapshots', () => {
   it('keeps the saddle override in a saved setup', () => {
     const state = createDefaultState()
     state.saddleOverride = 845.5
+    state.saddleForeAftOverride = -14.5
     const saved = toSavedSetup(state)
     expect(saved.saddleOverride).toBe(845.5)
+    expect(saved.saddleForeAftOverride).toBe(-14.5)
     expect(cloneSavedSetup(saved)).toEqual(saved)
     expect(savedSetupToState(saved).saddleOverride).toBe(845.5)
+    expect(savedSetupToState(saved).saddleForeAftOverride).toBe(-14.5)
   })
 })
 
@@ -68,6 +75,7 @@ describe('saved setup validation', () => {
       const saved = savedForPreset(id)
       expect(parseSavedSetup(jsonClone(saved))).toEqual(saved)
       expect(parseSavedSetup(jsonClone({ ...saved, saddleOverride: 900 }))?.saddleOverride).toBe(900)
+      expect(parseSavedSetup(jsonClone({ ...saved, saddleForeAftOverride: 25 }))?.saddleForeAftOverride).toBe(25)
     }
   })
 
@@ -84,6 +92,8 @@ describe('saved setup validation', () => {
     expect(parseSavedSetup({ ...saved, rider: { height: 1750, inseam: 1800 } })).toBeNull()
     expect(parseSavedSetup({ ...saved, saddleOverride: 200 })).toBeNull()
     expect(parseSavedSetup({ ...saved, saddleOverride: 'auto' })).toBeNull()
+    expect(parseSavedSetup({ ...saved, saddleForeAftOverride: 200 })).toBeNull()
+    expect(parseSavedSetup({ ...saved, saddleForeAftOverride: 'kops' })).toBeNull()
   })
 })
 
@@ -98,6 +108,7 @@ describe('compare slot serialization', () => {
     const road = savedForPreset('road')
     const gravelState = presetToState(getPreset('gravel'), 'imperial')
     gravelState.saddleOverride = 860
+    gravelState.saddleForeAftOverride = 22
     const gravel = toSavedSetup(gravelState)
     const slots: CompareSlots = { A: road, B: gravel }
 
@@ -106,6 +117,14 @@ describe('compare slot serialization', () => {
     const parsed = JSON.parse(raw as string) as { v: number; A: SavedSetup; B: SavedSetup }
     expect(parsed.v).toBe(1)
     expect(parseCompareSlots(raw)).toEqual(slots)
+  })
+
+  it('loads old saved setups without a fore/aft override as KOPS', () => {
+    const legacy = jsonClone(savedForPreset('road')) as Partial<SavedSetup>
+    delete legacy.saddleForeAftOverride
+    const parsed = parseSavedSetup(legacy)
+    expect(parsed).not.toBeNull()
+    expect(parsed?.saddleForeAftOverride).toBeNull()
   })
 
   it('handles a single saved slot and optional override', () => {
@@ -145,6 +164,10 @@ describe('saved slot labels and summaries', () => {
     const overridden = savedForPreset('road')
     overridden.saddleOverride = 820
     expect(getSavedSlotTitle(overridden)).toBe('Custom setup')
+
+    const foreAftOverridden = savedForPreset('road')
+    foreAftOverridden.saddleForeAftOverride = 12
+    expect(getSavedSlotTitle(foreAftOverridden)).toBe('Custom setup')
   })
 
   it('formats slot summaries in the active display units', () => {
@@ -171,7 +194,8 @@ describe('compare sides', () => {
     expect(road.model).not.toBeNull()
     expect(road.result.ok).toBe(true)
     expect(road.model?.bike.forkOffset).toBeCloseTo(45.09, 1)
-    expect(road.model?.metrics.find((metric) => metric.id === 'barDrop')?.value).toBeCloseTo(35.6, 1)
+    expect(road.model?.metrics.find((metric) => metric.id === 'barDrop')?.value).toBeCloseTo(28.9, 1)
+    expect(road.model?.metrics.find((metric) => metric.id === 'saddleForeAft')?.value).toBeCloseTo(-28.35, 1)
 
     expect(gravel.id).toBe('B')
     expect(gravel.title).toBe('Gravel')
@@ -199,10 +223,12 @@ describe('compare sides', () => {
 
   it('uses the override saddle height in the model and summary', () => {
     const road = savedForPreset('road')
-    road.saddleOverride = 860
+    road.saddleOverride = 840
+    road.saddleForeAftOverride = 12
     const side = buildCompareSide('A', road, 'metric')
     expect(side.title).toBe('Custom setup')
-    expect(side.model?.metrics.find((metric) => metric.id === 'saddleHeight')?.value).toBeCloseTo(860, 6)
-    expect(side.summary).toContain('860 mm saddle')
+    expect(side.model?.metrics.find((metric) => metric.id === 'saddleHeight')?.value).toBeCloseTo(840, 6)
+    expect(side.model?.metrics.find((metric) => metric.id === 'saddleForeAft')?.value).toBe(12)
+    expect(side.summary).toContain('840 mm saddle')
   })
 })

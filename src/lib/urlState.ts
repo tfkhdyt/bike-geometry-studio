@@ -6,6 +6,7 @@ import {
 } from './geometry'
 import {
   createDefaultState,
+  getMaxSaddleHeight,
   getRiderError,
   isDefaultSetup,
   type SetupState,
@@ -83,6 +84,9 @@ export function encodeSetupToSearch(state: SetupState): string {
   if (state.saddleOverride !== null) {
     params.set('saddleHeight', numberParam(state.saddleOverride))
   }
+  if (state.saddleForeAftOverride !== null) {
+    params.set('saddleForeAft', numberParam(state.saddleForeAftOverride))
+  }
   if (state.units === 'imperial') {
     params.set('units', 'imperial')
   }
@@ -117,8 +121,20 @@ export function decodeSetupFromSearch(search: string): SetupState {
     if (value !== null) state.advanced[field] = value
   }
 
+  const saddleForeAft = parseLimitedNumber(
+    params,
+    'saddleForeAft',
+    FIELD_LIMITS.saddleForeAft,
+  )
+  if (saddleForeAft !== null) state.saddleForeAftOverride = saddleForeAft
+
   const saddleHeight = parseLimitedNumber(params, 'saddleHeight', FIELD_LIMITS.saddleHeight)
-  if (saddleHeight !== null) state.saddleOverride = saddleHeight
+  if (saddleHeight !== null) {
+    const maxSaddleHeight = getMaxSaddleHeight(state)
+    if (saddleHeight <= maxSaddleHeight + 0.01) {
+      state.saddleOverride = Math.min(saddleHeight, maxSaddleHeight)
+    }
+  }
 
   if (params.get('units') === 'imperial') {
     state.units = 'imperial'

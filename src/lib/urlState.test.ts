@@ -26,6 +26,7 @@ describe('setup state and presets', () => {
     expect(getActivePresetId(state)).toBe('road')
     expect(state.units).toBe('metric')
     expect(state.saddleOverride).toBeNull()
+    expect(state.saddleForeAftOverride).toBeNull()
     expect(state.geometry).toEqual({
       seatTubeLength: 560,
       seatTubeAngle: 73.5,
@@ -71,18 +72,21 @@ describe('setup state and presets', () => {
     expect(getActivePresetId(gravel)).toBe('gravel')
     expect(gravel.units).toBe('imperial')
     expect(gravel.saddleOverride).toBeNull()
+    expect(gravel.saddleForeAftOverride).toBeNull()
     expect(gravel.geometry).toEqual(getPreset('gravel').geometry)
 
     // Mutating the returned state must not touch the preset table.
     gravel.geometry.seatTubeLength = 600
     expect(getPreset('gravel').geometry.seatTubeLength).toBe(550)
     expect(presetToState(getPreset('road')).saddleOverride).toBeNull()
+    expect(presetToState(getPreset('road')).saddleForeAftOverride).toBeNull()
   })
 
   it('treats the default as road race + metric + auto saddle', () => {
     expect(isDefaultSetup(createDefaultState())).toBe(true)
     expect(isDefaultSetup(stateWith({ units: 'imperial' }))).toBe(false)
     expect(isDefaultSetup(stateWith({ saddleOverride: 810 }))).toBe(false)
+    expect(isDefaultSetup(stateWith({ saddleForeAftOverride: 12 }))).toBe(false)
     const custom = createDefaultState()
     custom.geometry.stemLength = 110
     expect(isDefaultSetup(custom)).toBe(false)
@@ -113,8 +117,10 @@ describe('URL state', () => {
     expect(params.get('hoodForward')).toBe('70')
     expect(params.get('hoodRise')).toBe('10')
     expect(params.get('saddleHeight')).toBeNull()
+    expect(params.get('saddleForeAft')).toBeNull()
     expect(params.get('units')).toBeNull()
     expect(params.has('saddleHeight')).toBe(false)
+    expect(params.has('saddleForeAft')).toBe(false)
     expect(params.has('units')).toBe(false)
   })
 
@@ -131,6 +137,7 @@ describe('URL state', () => {
       for (const units of ['metric', 'imperial'] as const) {
         const state = presetToState(preset, units)
         state.saddleOverride = 845.5
+        state.saddleForeAftOverride = -12.5
         const decoded = decodeSetupFromSearch(`?${encodeSetupToSearch(state)}`)
         expect(decoded).toEqual(state)
         expect(getActivePresetId(decoded)).toBeNull()
@@ -143,13 +150,22 @@ describe('URL state', () => {
     state.saddleOverride = 810
     const decoded = decodeSetupFromSearch(encodeSetupToSearch(state))
     expect(decoded.saddleOverride).toBe(810)
+    expect(decoded.saddleForeAftOverride).toBeNull()
     expect(getActivePresetId(decoded)).toBeNull()
     expect(decoded.units).toBe('metric')
   })
 
+  it('round-trips a manual fore/aft override and keeps KOPS as the default', () => {
+    const state = createDefaultState()
+    state.saddleForeAftOverride = -18
+    const decoded = decodeSetupFromSearch(`?${encodeSetupToSearch(state)}`)
+    expect(decoded.saddleForeAftOverride).toBe(-18)
+    expect(getActivePresetId(decoded)).toBeNull()
+  })
+
   it('ignores invalid URL values and falls back to safe defaults', () => {
     const decoded = decodeSetupFromSearch(
-      '?seatTube=9999&seatAngle=abc&headTube=&headAngle=95&topTube=520&wheelbase=1100&wheel=foo&tire=0&fork=999&hoodForward=-4&units=stone&saddleHeight=50&height=2500',
+      '?seatTube=9999&seatAngle=abc&headTube=&headAngle=95&topTube=520&wheelbase=1100&wheel=foo&tire=0&fork=999&hoodForward=-4&units=stone&saddleHeight=50&saddleForeAft=999&height=2500',
     )
     expect(decoded.geometry.seatTubeLength).toBe(560)
     expect(decoded.geometry.seatTubeAngle).toBe(73.5)
@@ -163,7 +179,13 @@ describe('URL state', () => {
     expect(decoded.advanced.hoodForward).toBe(70)
     expect(decoded.units).toBe('metric')
     expect(decoded.saddleOverride).toBeNull()
+    expect(decoded.saddleForeAftOverride).toBeNull()
     expect(decoded.rider.height).toBe(1750)
+  })
+
+  it('ignores a saddle override above the leg-straight limit', () => {
+    const decoded = decodeSetupFromSearch('?saddleHeight=1000')
+    expect(decoded.saddleOverride).toBeNull()
   })
 
   it('keeps valid rider fields when the other rider field is out of range', () => {
@@ -179,6 +201,7 @@ describe('URL state', () => {
     expect(decoded.geometry.headTubeLength).toBe(150)
     expect(decoded.units).toBe('imperial')
     expect(decoded.saddleOverride).toBeNull()
+    expect(decoded.saddleForeAftOverride).toBeNull()
     expect(getActivePresetId(decoded)).toBeNull()
   })
 
