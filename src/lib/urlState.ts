@@ -1,6 +1,9 @@
 import {
   FIELD_LIMITS,
+  LEGACY_EFFECTIVE_TOP_TUBE_LIMITS,
+  LEGACY_FORK_LENGTH_LIMITS,
   isWheelStandardId,
+  solveStackReachFromLegacy,
   type AdvancedNumericField,
   type FrameGeometry,
 } from './geometry'
@@ -11,7 +14,7 @@ import {
   isDefaultSetup,
   type SetupState,
 } from './setup'
-import { formatNumber, roundTo } from './units'
+import { clamp, formatNumber, roundTo } from './units'
 
 interface NumericLimit {
   min: number
@@ -29,7 +32,8 @@ const GEOMETRY_PARAMS: readonly GeometryParam[] = [
   { key: 'seatAngle', field: 'seatTubeAngle', limit: FIELD_LIMITS.seatTubeAngle },
   { key: 'headTube', field: 'headTubeLength', limit: FIELD_LIMITS.headTubeLength },
   { key: 'headAngle', field: 'headTubeAngle', limit: FIELD_LIMITS.headTubeAngle },
-  { key: 'topTube', field: 'effectiveTopTube', limit: FIELD_LIMITS.effectiveTopTube },
+  { key: 'stack', field: 'frameStack', limit: FIELD_LIMITS.frameStack },
+  { key: 'reach', field: 'frameReach', limit: FIELD_LIMITS.frameReach },
   { key: 'bbDrop', field: 'bbDrop', limit: FIELD_LIMITS.bbDrop },
   { key: 'chainstay', field: 'chainstayLength', limit: FIELD_LIMITS.chainstayLength },
   { key: 'wheelbase', field: 'wheelbase', limit: FIELD_LIMITS.wheelbase },
@@ -45,7 +49,7 @@ const ADVANCED_PARAMS: readonly {
   limit: NumericLimit
 }[] = [
   { key: 'tire', field: 'tireWidth', limit: FIELD_LIMITS.tireWidth },
-  { key: 'fork', field: 'forkLength', limit: FIELD_LIMITS.forkLength },
+  { key: 'lowerStack', field: 'headsetLowerStack', limit: FIELD_LIMITS.headsetLowerStack },
   { key: 'hoodForward', field: 'hoodForward', limit: FIELD_LIMITS.hoodForward },
   { key: 'hoodRise', field: 'hoodRise', limit: FIELD_LIMITS.hoodRise },
 ]
@@ -103,9 +107,48 @@ export function decodeSetupFromSearch(search: string): SetupState {
   const state = createDefaultState()
   const params = new URLSearchParams(search)
 
+  let parsedStack: number | null = null
+  let parsedReach: number | null = null
   for (const { key, field, limit } of GEOMETRY_PARAMS) {
     const value = parseLimitedNumber(params, key, limit)
-    if (value !== null) state.geometry[field] = value
+    if (value !== null) {
+      state.geometry[field] = value
+      if (field === 'frameStack') parsedStack = value
+      if (field === 'frameReach') parsedReach = value
+    }
+  }
+
+  if (parsedStack === null || parsedReach === null) {
+    const legacyTopTube = parseLimitedNumber(params, 'topTube', LEGACY_EFFECTIVE_TOP_TUBE_LIMITS)
+    const legacyForkLength = parseLimitedNumber(params, 'fork', LEGACY_FORK_LENGTH_LIMITS)
+    if (legacyTopTube !== null && legacyForkLength !== null) {
+      const stackReach = solveStackReachFromLegacy({
+        seatTubeAngle: state.geometry.seatTubeAngle,
+        headTubeLength: state.geometry.headTubeLength,
+        headTubeAngle: state.geometry.headTubeAngle,
+        effectiveTopTube: legacyTopTube,
+        bbDrop: state.geometry.bbDrop,
+        chainstayLength: state.geometry.chainstayLength,
+        wheelbase: state.geometry.wheelbase,
+        forkLength: legacyForkLength,
+      })
+      if (stackReach) {
+        if (parsedStack === null) {
+          state.geometry.frameStack = clamp(
+            stackReach.frameStack,
+            FIELD_LIMITS.frameStack.min,
+            FIELD_LIMITS.frameStack.max,
+          )
+        }
+        if (parsedReach === null) {
+          state.geometry.frameReach = clamp(
+            stackReach.frameReach,
+            FIELD_LIMITS.frameReach.min,
+            FIELD_LIMITS.frameReach.max,
+          )
+        }
+      }
+    }
   }
 
   const height = parseLimitedNumber(params, 'height', FIELD_LIMITS.riderHeight)

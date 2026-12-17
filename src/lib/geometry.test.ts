@@ -3,23 +3,25 @@ import {
   DEG,
   DRAWING_VIEW,
   FIELD_LIMITS,
-  PEDAL_STACK,
+  GROUND_ANCHOR_Y,
   RAD,
   WHEEL_STANDARDS,
   getWheelStandard,
+  groundAnchorSvgShift,
   isWheelStandardId,
   solveGeometry,
   type GeometryParams,
 } from './geometry'
 import { buildRiderModel } from './fit'
-import { PRESETS, getPreset, presetToState, toGeometryParams } from './setup'
+import { toGeometryParams } from './setup'
+import { FIXTURE_IDS, fixtureState, type FixtureId } from './testFixtures'
 
-function paramsForPreset(id: 'road' | 'endurance' | 'gravel'): GeometryParams {
-  return toGeometryParams(presetToState(getPreset(id)))
+function paramsForFixture(id: FixtureId): GeometryParams {
+  return toGeometryParams(fixtureState(id))
 }
 
 function solvedParams(overrides: Partial<GeometryParams> = {}): GeometryParams {
-  return { ...paramsForPreset('road'), ...overrides }
+  return { ...paramsForFixture('road'), ...overrides }
 }
 
 describe('wheel standards and limits', () => {
@@ -42,24 +44,26 @@ describe('wheel standards and limits', () => {
   })
 })
 
-describe('solveGeometry for the accepted presets', () => {
-  it('solves the road race preset with a 700 x 28 wheel', () => {
-    const result = solveGeometry(paramsForPreset('road'))
+describe('solveGeometry for the test fixtures', () => {
+  it('solves the road fixture with a 700 x 28 wheel', () => {
+    const result = solveGeometry(paramsForFixture('road'))
     expect(result.ok).toBe(true)
     if (!result.ok) return
     const g = result.geometry
     expect(g.wheelRadius).toBe(339)
     expect(g.groundY).toBe(70 - 339)
+    expect(g.forkLength).toBeCloseTo(370, 6)
     expect(g.forkOffset).toBeCloseTo(45.09, 1)
     expect(g.stack).toBeCloseTo(554.1, 1)
     expect(g.reach).toBeCloseTo(390.87, 1)
+    expect(g.effectiveTopTube).toBeCloseTo(555, 6)
     expect(g.seatTubeToSaddle).toBeCloseTo(647.85, 1)
     expect(g.seatpostExposed).toBeCloseTo(87.85, 1)
     expect(g.warnings).toEqual([])
   })
 
-  it('solves the endurance and gravel presets', () => {
-    const results = PRESETS.map((preset) => solveGeometry(toGeometryParams(presetToState(preset))))
+  it('solves the endurance and gravel fixtures', () => {
+    const results = FIXTURE_IDS.map((id) => solveGeometry(toGeometryParams(fixtureState(id))))
     for (const result of results) {
       expect(result.ok).toBe(true)
       if (result.ok) {
@@ -83,8 +87,8 @@ describe('solveGeometry for the accepted presets', () => {
   })
 
   it('rebuilds every frame constraint from the solved coordinates', () => {
-    for (const preset of PRESETS) {
-      const params = toGeometryParams(presetToState(preset))
+    for (const id of FIXTURE_IDS) {
+      const params = toGeometryParams(fixtureState(id))
       const result = solveGeometry(params)
       expect(result.ok).toBe(true)
       if (!result.ok) continue
@@ -92,8 +96,14 @@ describe('solveGeometry for the accepted presets', () => {
       const theta = params.headTubeAngle * DEG
       const phi = params.seatTubeAngle * DEG
 
+      // Frame stack and reach locate the head tube top relative to the BB.
+      expect(g.headTubeTop.x).toBeCloseTo(params.frameReach, 6)
+      expect(g.headTubeTop.y).toBeCloseTo(params.frameStack, 6)
+      expect(g.stack).toBeCloseTo(params.frameStack, 9)
+      expect(g.reach).toBeCloseTo(params.frameReach, 9)
+
       // Effective top tube = reach + stack / tan(STA).
-      expect(g.reach + g.stack / Math.tan(phi)).toBeCloseTo(params.effectiveTopTube, 6)
+      expect(g.effectiveTopTube).toBeCloseTo(params.frameReach + params.frameStack / Math.tan(phi), 6)
 
       // Wheelbase, chainstay, and BB drop close in the rear triangle.
       expect(g.frontAxle.x - g.rearAxle.x).toBeCloseTo(params.wheelbase, 6)
@@ -117,7 +127,7 @@ describe('solveGeometry for the accepted presets', () => {
         g.forkAxisEnd.x - g.headTubeBottom.x,
         g.forkAxisEnd.y - g.headTubeBottom.y,
       )
-      expect(forkAxisLength).toBeCloseTo(params.forkLength, 6)
+      expect(forkAxisLength).toBeCloseTo(g.forkLength, 6)
       expect(Math.hypot(g.frontAxle.x - g.forkAxisEnd.x, g.frontAxle.y - g.forkAxisEnd.y)).toBeCloseTo(
         g.forkOffset,
         6,
@@ -125,24 +135,15 @@ describe('solveGeometry for the accepted presets', () => {
       expect(g.forkOffsetDirection.x).toBeCloseTo(Math.sin(theta), 9)
       expect(g.forkOffsetDirection.y).toBeCloseTo(Math.cos(theta), 9)
 
-      // Seat tube and saddle-top to heel-on-pedal distance. At 6 o'clock the
-      // heel rests on the pedal platform, which sits PEDAL_STACK above the spindle.
+      // Seat tube and saddle-top to BB-center distance.
       expect(g.seatTubeTop.x).toBeCloseTo(-params.seatTubeLength * Math.cos(phi), 6)
       expect(g.seatTubeTop.y).toBeCloseTo(params.seatTubeLength * Math.sin(phi), 6)
-      const heelOnPedalReference = {
-        x: 0,
-        y: -params.crankLength + PEDAL_STACK,
-      }
       expect(g.saddleTop.x).toBeCloseTo(
         -g.seatTubeToSaddle * Math.cos(phi) + params.saddleForeAft,
         6,
       )
       expect(g.saddleTop.y).toBeCloseTo(g.seatTubeToSaddle * Math.sin(phi), 6)
-      const saddleToHeel = Math.hypot(
-        g.saddleTop.x - heelOnPedalReference.x,
-        g.saddleTop.y - heelOnPedalReference.y,
-      )
-      expect(saddleToHeel).toBeCloseTo(params.saddleHeight, 6)
+      expect(Math.hypot(g.saddleTop.x, g.saddleTop.y)).toBeCloseTo(params.saddleHeight, 6)
 
       // Stem and hood position.
       expect(Math.hypot(g.barClamp.x - g.stemClamp.x, g.barClamp.y - g.stemClamp.y)).toBeCloseTo(
@@ -155,12 +156,12 @@ describe('solveGeometry for the accepted presets', () => {
     }
   })
 
-  it('keeps the saddle-to-heel-on-pedal distance equal to a saddle override', () => {
+  it('keeps the saddle-to-BB-center distance equal to a saddle override', () => {
     const result = solveGeometry(solvedParams({ saddleHeight: 860 }))
     expect(result.ok).toBe(true)
     if (!result.ok) return
     const g = result.geometry
-    expect(Math.hypot(g.saddleTop.x, g.saddleTop.y + 172.5 - PEDAL_STACK)).toBeCloseTo(860, 6)
+    expect(Math.hypot(g.saddleTop.x, g.saddleTop.y)).toBeCloseTo(860, 6)
     expect(g.seatpostExposed).toBeGreaterThan(87)
   })
 
@@ -171,7 +172,8 @@ describe('solveGeometry for the accepted presets', () => {
     expect(forward.ok && neutral.ok && rearward.ok).toBe(true)
     if (!forward.ok || !neutral.ok || !rearward.ok) return
 
-    const phi = paramsForPreset('road').seatTubeAngle * DEG
+    const baseParams = paramsForFixture('road')
+    const phi = baseParams.seatTubeAngle * DEG
     expect(forward.geometry.saddleTop.x).toBeGreaterThan(neutral.geometry.saddleTop.x)
     expect(neutral.geometry.saddleTop.x).toBeGreaterThan(rearward.geometry.saddleTop.x)
     for (const [result, foreAft] of [
@@ -183,14 +185,15 @@ describe('solveGeometry for the accepted presets', () => {
         -result.geometry.seatTubeToSaddle * Math.cos(phi) + foreAft,
         6,
       )
-      expect(
-        Math.hypot(result.geometry.saddleTop.x, result.geometry.saddleTop.y + 172.5 - PEDAL_STACK),
-      ).toBeCloseTo(810, 6)
+      expect(Math.hypot(result.geometry.saddleTop.x, result.geometry.saddleTop.y)).toBeCloseTo(
+        baseParams.saddleHeight,
+        6,
+      )
     }
   })
 
   it('does not depend on tire width for stack or reach', () => {
-    const road = solveGeometry(paramsForPreset('road'))
+    const road = solveGeometry(paramsForFixture('road'))
     const fat = solveGeometry(solvedParams({ tireWidth: 45 }))
     expect(road.ok && fat.ok).toBe(true)
     if (!road.ok || !fat.ok) return
@@ -214,9 +217,9 @@ describe('fixed drawing frame', () => {
     })
   })
 
-  it('contains every preset bike, rider, and callout area', () => {
-    for (const preset of PRESETS) {
-      const state = presetToState(preset)
+  it('contains every fixture bike, rider, and callout area', () => {
+    for (const id of FIXTURE_IDS) {
+      const state = fixtureState(id)
       const result = solveGeometry(toGeometryParams(state))
       expect(result.ok).toBe(true)
       if (!result.ok) continue
@@ -229,17 +232,75 @@ describe('fixed drawing frame', () => {
       expect(g.groundY - 114).toBeGreaterThan(DRAWING_VIEW.minY)
     }
   })
+
+  it('aligns compared ground lines on one anchor inside the frame', () => {
+    const road = solveGeometry(solvedParams())
+    const fat = solveGeometry(solvedParams({ tireWidth: 60 }))
+    expect(road.ok && fat.ok).toBe(true)
+    if (!road.ok || !fat.ok) return
+
+    const roadShift = groundAnchorSvgShift(road.geometry.groundY)
+    const fatShift = groundAnchorSvgShift(fat.geometry.groundY)
+    expect(road.geometry.groundY - roadShift).toBeCloseTo(GROUND_ANCHOR_Y, 6)
+    expect(fat.geometry.groundY - fatShift).toBeCloseTo(GROUND_ANCHOR_Y, 6)
+    expect(roadShift - fatShift).toBeCloseTo(road.geometry.groundY - fat.geometry.groundY, 6)
+    expect(GROUND_ANCHOR_Y - 114).toBeGreaterThan(DRAWING_VIEW.minY)
+    expect(roadShift).toBeGreaterThan(0)
+    expect(fatShift).toBeGreaterThan(0)
+  })
 })
 
 describe('solveGeometry warnings and errors', () => {
   it('warns when the solved fork offset is outside 40-60 mm but still draws', () => {
-    const result = solveGeometry(solvedParams({ effectiveTopTube: 565.5 }))
+    const result = solveGeometry(solvedParams({ frameReach: 401 }))
     expect(result.ok).toBe(true)
     if (!result.ok) return
     expect(result.geometry.forkOffset).toBeLessThan(40)
     expect(result.geometry.forkOffset).toBeGreaterThan(30)
     expect(result.geometry.warnings).toHaveLength(1)
     expect(result.geometry.warnings[0]).toContain('outside the common 40-60 mm range')
+  })
+
+  it('warns when the solved fork length is outside 330-480 mm but still draws', () => {
+    const result = solveGeometry(solvedParams({ frameStack: 695, frameReach: 348 }))
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.geometry.forkLength).toBeGreaterThan(480)
+    expect(result.geometry.warnings).toHaveLength(1)
+    expect(result.geometry.warnings[0]).toContain('Fork length (axle to crown) solves to')
+    expect(result.geometry.warnings[0]).toContain('outside the common 330-480 mm range')
+  })
+
+  it('subtracts headset lower stack from axle-to-crown fork length', () => {
+    const baseParams = solvedParams({
+      frameStack: 560,
+      frameReach: 389,
+      headTubeLength: 125,
+      headTubeAngle: 72.5,
+      bbDrop: 65,
+      chainstayLength: 425,
+      wheelbase: 1018,
+      headsetLowerStack: 0,
+    })
+    const base = solveGeometry(baseParams)
+    const stacked = solveGeometry({ ...baseParams, headsetLowerStack: 10 })
+    expect(base.ok && stacked.ok).toBe(true)
+    if (!base.ok || !stacked.ok) return
+
+    expect(base.geometry.forkLength).toBeCloseTo(409.94, 2)
+    expect(base.geometry.forkOffset).toBeCloseTo(50.48, 2)
+    expect(stacked.geometry.forkLength).toBeCloseTo(399.94, 2)
+    expect(stacked.geometry.forkOffset).toBeCloseTo(base.geometry.forkOffset, 9)
+    expect(stacked.geometry.headTubeTop.x).toBeCloseTo(base.geometry.headTubeTop.x, 9)
+    expect(stacked.geometry.headTubeTop.y).toBeCloseTo(base.geometry.headTubeTop.y, 9)
+    expect(stacked.geometry.forkAxisEnd.x).toBeCloseTo(base.geometry.forkAxisEnd.x, 9)
+    expect(stacked.geometry.forkAxisEnd.y).toBeCloseTo(base.geometry.forkAxisEnd.y, 9)
+    expect(
+      Math.hypot(
+        stacked.geometry.forkCrown.x - base.geometry.headTubeBottom.x,
+        stacked.geometry.forkCrown.y - base.geometry.headTubeBottom.y,
+      ),
+    ).toBeCloseTo(10, 9)
   })
 
   it('rejects impossible geometry instead of returning partial coordinates', () => {
@@ -256,19 +317,25 @@ describe('solveGeometry warnings and errors', () => {
       expect(shortWheelbase.errors.join(' ')).toContain('Wheelbase is too short')
     }
 
-    const wildTopTube = solveGeometry(solvedParams({ effectiveTopTube: 700, wheelbase: 850 }))
-    expect(wildTopTube.ok).toBe(false)
-    if (!wildTopTube.ok) {
-      expect(wildTopTube.errors.join(' ')).toContain('outside the drawable range')
+    const wildReach = solveGeometry(solvedParams({ frameReach: 500 }))
+    expect(wildReach.ok).toBe(false)
+    if (!wildReach.ok) {
+      expect(wildReach.errors.join(' ')).toContain('outside the drawable range')
     }
 
-    const lowSaddle = solveGeometry(solvedParams({ saddleHeight: 30 }))
+    const negativeForkLength = solveGeometry(solvedParams({ frameStack: 160 }))
+    expect(negativeForkLength.ok).toBe(false)
+    if (!negativeForkLength.ok) {
+      expect(negativeForkLength.errors.join(' ')).toContain('Fork length (axle to crown) solves to')
+    }
+
+    const lowSaddle = solveGeometry(solvedParams({ saddleHeight: 20 }))
     expect(lowSaddle.ok).toBe(false)
     if (!lowSaddle.ok) {
       expect(lowSaddle.errors.join(' ')).toContain('Saddle height is too low')
     }
 
-    const saddleInsideFrame = solveGeometry(solvedParams({ saddleHeight: 600 }))
+    const saddleInsideFrame = solveGeometry(solvedParams({ saddleHeight: 540 }))
     expect(saddleInsideFrame.ok).toBe(false)
     if (!saddleInsideFrame.ok) {
       expect(saddleInsideFrame.errors.join(' ')).toContain('below the seat tube top')
@@ -284,6 +351,12 @@ describe('solveGeometry warnings and errors', () => {
     expect(badAngle.ok).toBe(false)
     if (!badAngle.ok) {
       expect(badAngle.errors.join(' ')).toContain('between 0° and 90°')
+    }
+
+    const negativeLowerStack = solveGeometry(solvedParams({ headsetLowerStack: -1 }))
+    expect(negativeLowerStack.ok).toBe(false)
+    if (!negativeLowerStack.ok) {
+      expect(negativeLowerStack.errors.join(' ')).toContain('cannot be negative')
     }
   })
 

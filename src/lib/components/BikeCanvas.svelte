@@ -3,6 +3,7 @@
     DEG,
     DRAWING_VIEW,
     PEDAL_STACK,
+    groundAnchorSvgShift,
     type BikeGeometry,
     type Vec2,
   } from '../geometry'
@@ -20,6 +21,7 @@
     crankAngle: number
     showCallouts: boolean
     units: UnitSystem
+    anchorGround?: boolean
   }
 
   let {
@@ -28,6 +30,7 @@
     crankAngle,
     showCallouts,
     units,
+    anchorGround = false,
   }: Props = $props()
 
   const FAR_SHIFT = -14
@@ -218,6 +221,7 @@
   // Fixed world frame: the scale must never refit when the setup, rider,
   // callouts, or comparison side changes.
   const view = DRAWING_VIEW
+  const groundShift = $derived(anchorGround ? groundAnchorSvgShift(g.groundY) : 0)
 
   const wheels = $derived([
     makeWheel(g.rearAxle, g, wheelRotation),
@@ -276,7 +280,7 @@
 
     const fd = g.forkDownDirection
     const fn = g.forkOffsetDirection
-    const f0 = g.headTubeBottom
+    const f0 = g.forkCrown
     const f1 = add(f0, fd.x * g.forkLength * 0.48, fd.y * g.forkLength * 0.48)
     const f2 = add(
       g.forkAxisEnd,
@@ -388,13 +392,13 @@
     // Fork length, parallel to the steering axis.
     const n = g.forkOffsetDirection
     const back = -58
-    const forkStart = add(g.headTubeBottom, n.x * back, n.y * back)
+    const forkStart = add(g.forkCrown, n.x * back, n.y * back)
     const forkEnd = add(g.forkAxisEnd, n.x * back, n.y * back)
     const fork = {
       line: [forkStart, forkEnd] as [Vec2, Vec2],
       extA: [
-        g.headTubeBottom,
-        add(g.headTubeBottom, n.x * (back - 9), n.y * (back - 9)),
+        g.forkCrown,
+        add(g.forkCrown, n.x * (back - 9), n.y * (back - 9)),
       ] as [Vec2, Vec2],
       extB: [
         g.forkAxisEnd,
@@ -402,7 +406,7 @@
       ] as [Vec2, Vec2],
       tickA: [add(forkStart, -n.x * 10, -n.y * 10), add(forkStart, n.x * 10, n.y * 10)] as [Vec2, Vec2],
       tickB: [add(forkEnd, -n.x * 10, -n.y * 10), add(forkEnd, n.x * 10, n.y * 10)] as [Vec2, Vec2],
-      label: `FORK ${formatCalloutLength(g.params.forkLength, units)}`,
+      label: `FORK ${formatCalloutLength(g.forkLength, units)}`,
       // Place labels in the open upper half of the front wheel, clear of the fork blade.
       labelPos: { x: g.frontAxle.x + 54, y: g.frontAxle.y + 208 },
     }
@@ -442,7 +446,7 @@
   })
 
   const drawingLabel = $derived(
-    `Side elevation of a bike with an animated rider. Wheelbase ${Math.round(g.params.wheelbase)} millimeters, fork offset ${round(g.forkOffset, 1)} millimeters, saddle height ${Math.round(Math.hypot(g.saddleTop.x, g.saddleTop.y + g.params.crankLength - PEDAL_STACK))} millimeters.`,
+    `Side elevation of a bike with an animated rider. Wheelbase ${Math.round(g.params.wheelbase)} millimeters, fork offset ${round(g.forkOffset, 1)} millimeters, saddle height ${Math.round(Math.hypot(g.saddleTop.x - g.bb.x, g.saddleTop.y - g.bb.y))} millimeters.`,
   )
 </script>
 
@@ -566,6 +570,7 @@
   role="img"
   aria-label={drawingLabel}
 >
+  <g transform={anchorGround ? `translate(0 ${round(groundShift)})` : undefined}>
   <!-- Ground line and drafting hatches -->
   {@render seg(
     { x: view.minX + 12, y: g.groundY },
@@ -592,6 +597,9 @@
   {@render seg(g.bb, g.headTubeBottom, 'frame-tube frame-tube-strong')}
   {@render seg(g.seatTubeTop, g.topTubeHead, 'frame-tube frame-top-tube')}
   {@render seg(g.headTubeBottom, g.headTubeTop, 'frame-head-tube')}
+  {#if g.params.headsetLowerStack > 0}
+    {@render seg(g.headTubeBottom, g.forkCrown, 'frame-headset-lower')}
+  {/if}
   <path class="frame-fork" d={bikeDetails.forkPath} />
   <circle class="bb-shell" cx={round(g.bb.x)} cy={round(-g.bb.y)} r="27" />
 
@@ -745,4 +753,5 @@
       >
     </g>
   {/if}
+  </g>
 </svg>

@@ -1,53 +1,69 @@
 import {
-  FIELD_LIMITS,
-  isWheelStandardId,
   solveGeometry,
   type AdvancedAssumptions,
+  type BikeGeometry,
   type FrameGeometry,
+  type GeometryParams,
   type GeometryResult,
 } from './geometry'
 import { buildRiderModel, type RiderInputs, type RiderModel } from './fit'
+import { getRiderError, toGeometryParams, type SetupState } from './setup'
 import {
-  getActivePreset,
-  getRiderError,
-  getTargetSaddleHeight,
-  toGeometryParams,
-  type PresetId,
-  type SetupState,
-} from './setup'
-import { formatFitLength, formatRiderHeight, type UnitSystem } from './units'
+  getSavedSetupSummary,
+  savedSetupToState,
+  type SavedSetup,
+  type SavedSetupRecord,
+} from './setups'
+import type { UnitSystem } from './units'
 
-export const COMPARE_STORAGE_KEY = 'bike-geometry-studio.compare.v1'
-
-export type CompareSlotId = 'A' | 'B'
-export const COMPARE_SLOT_IDS: readonly CompareSlotId[] = ['A', 'B'] as const
-
-export interface SavedSetup {
-  geometry: FrameGeometry
-  advanced: AdvancedAssumptions
-  rider: RiderInputs
-  saddleOverride: number | null
-  saddleForeAftOverride: number | null
-}
-
-export type CompareSlots = Record<CompareSlotId, SavedSetup | null>
+export type CompareSideId = 'A' | 'B'
+export const COMPARE_SIDE_IDS: readonly CompareSideId[] = ['A', 'B'] as const
 
 export interface CompareSide {
-  id: CompareSlotId
+  id: CompareSideId
+  setupId: string
+  name: string
   saved: SavedSetup
   state: SetupState
-  title: string
   summary: string
-  presetId: PresetId | null
   result: GeometryResult
   geometryError: boolean
   model: RiderModel | null
   errors: string[]
 }
 
-interface NumericLimit {
-  min: number
-  max: number
+export interface SwitchFrame {
+  geometry: BikeGeometry
+  model: RiderModel
+}
+
+export function buildCompareSide(
+  id: CompareSideId,
+  record: SavedSetupRecord,
+  units: UnitSystem,
+): CompareSide {
+  const state = savedSetupToState(record.setup, units)
+  const riderError = getRiderError(state.rider)
+  const result = solveGeometry(toGeometryParams(state))
+  const errors = [
+    ...(result.ok ? [] : result.errors),
+    ...(riderError ? [riderError] : []),
+  ]
+  const model =
+    result.ok && riderError === null ? buildRiderModel(result.geometry, state.rider) : null
+
+  return {
+    id,
+    setupId: record.id,
+    name: record.name,
+    saved: record.setup,
+    state,
+    summary: getSavedSetupSummary(record.setup, units),
+    result,
+    geometryError: !result.ok,
+    model,
+    errors,
+  }
 }
 
 const FRAME_KEYS: readonly (keyof FrameGeometry)[] = [
@@ -55,7 +71,8 @@ const FRAME_KEYS: readonly (keyof FrameGeometry)[] = [
   'seatTubeAngle',
   'headTubeLength',
   'headTubeAngle',
-  'effectiveTopTube',
+  'frameStack',
+  'frameReach',
   'bbDrop',
   'chainstayLength',
   'wheelbase',
@@ -65,189 +82,69 @@ const FRAME_KEYS: readonly (keyof FrameGeometry)[] = [
   'crankLength',
 ]
 
-const FRAME_LIMITS: Record<keyof FrameGeometry, NumericLimit> = {
-  seatTubeLength: FIELD_LIMITS.seatTubeLength,
-  seatTubeAngle: FIELD_LIMITS.seatTubeAngle,
-  headTubeLength: FIELD_LIMITS.headTubeLength,
-  headTubeAngle: FIELD_LIMITS.headTubeAngle,
-  effectiveTopTube: FIELD_LIMITS.effectiveTopTube,
-  bbDrop: FIELD_LIMITS.bbDrop,
-  chainstayLength: FIELD_LIMITS.chainstayLength,
-  wheelbase: FIELD_LIMITS.wheelbase,
-  stemAngle: FIELD_LIMITS.stemAngle,
-  stemLength: FIELD_LIMITS.stemLength,
-  headsetSpacer: FIELD_LIMITS.headsetSpacer,
-  crankLength: FIELD_LIMITS.crankLength,
+function lerp(a: number, b: number, t: number): number {
+  return a + (b - a) * t
 }
 
-const ADVANCED_NUMERIC_KEYS = ['tireWidth', 'forkLength', 'hoodForward', 'hoodRise'] as const
-type AdvancedNumericKey = (typeof ADVANCED_NUMERIC_KEYS)[number]
+/**
+ * Builds one interpolated drawing frame between two valid compare sides.
+ * Numeric setup inputs, rider height/inseam, resolved saddle position, and
+ * wheel diameter all interpolate together. Returns null when the intermediate
+ * combination cannot be solved.
+ */
+export function buildSwitchFrame(
+  sideA: CompareSide,
+  sideB: CompareSide,
+  t: number,
+): SwitchFrame | null {
+  if (!sideA.model || !sideB.model) return null
+  if (t <= 0) return { geometry: sideA.model.bike, model: sideA.model }
+  if (t >= 1) return { geometry: sideB.model.bike, model: sideB.model }
 
-const ADVANCED_LIMITS: Record<AdvancedNumericKey, NumericLimit> = {
-  tireWidth: FIELD_LIMITS.tireWidth,
-  forkLength: FIELD_LIMITS.forkLength,
-  hoodForward: FIELD_LIMITS.hoodForward,
-  hoodRise: FIELD_LIMITS.hoodRise,
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
-
-function inLimit(value: unknown, limit: NumericLimit): value is number {
-  return (
-    typeof value === 'number' &&
-    Number.isFinite(value) &&
-    value >= limit.min - 1e-9 &&
-    value <= limit.max + 1e-9
-  )
-}
-
-export function createEmptySlots(): CompareSlots {
-  return { A: null, B: null }
-}
-
-export function cloneSavedSetup(saved: SavedSetup): SavedSetup {
-  return {
-    geometry: { ...saved.geometry },
-    advanced: { ...saved.advanced },
-    rider: { ...saved.rider },
-    saddleOverride: saved.saddleOverride,
-    saddleForeAftOverride: saved.saddleForeAftOverride,
-  }
-}
-
-export function toSavedSetup(state: SetupState): SavedSetup {
-  return {
-    geometry: { ...state.geometry },
-    advanced: { ...state.advanced },
-    rider: { ...state.rider },
-    saddleOverride: state.saddleOverride,
-    saddleForeAftOverride: state.saddleForeAftOverride,
-  }
-}
-
-export function savedSetupToState(saved: SavedSetup, units: UnitSystem = 'metric'): SetupState {
-  return {
-    geometry: { ...saved.geometry },
-    advanced: { ...saved.advanced },
-    rider: { ...saved.rider },
-    saddleOverride: saved.saddleOverride,
-    saddleForeAftOverride: saved.saddleForeAftOverride ?? null,
-    units,
-  }
-}
-
-export function parseSavedSetup(raw: unknown): SavedSetup | null {
-  if (!isRecord(raw)) return null
-  const geometryRaw = raw.geometry
-  const advancedRaw = raw.advanced
-  const riderRaw = raw.rider
-  if (!isRecord(geometryRaw) || !isRecord(advancedRaw) || !isRecord(riderRaw)) {
-    return null
-  }
+  const stateA = sideA.state
+  const stateB = sideB.state
 
   const geometry = {} as FrameGeometry
   for (const key of FRAME_KEYS) {
-    const value = geometryRaw[key]
-    if (!inLimit(value, FRAME_LIMITS[key])) return null
-    geometry[key] = value
+    geometry[key] = lerp(stateA.geometry[key], stateB.geometry[key], t)
   }
 
-  const wheelStandardRaw = advancedRaw.wheelStandard
-  if (typeof wheelStandardRaw !== 'string' || !isWheelStandardId(wheelStandardRaw)) {
-    return null
-  }
-  const advanced = { wheelStandard: wheelStandardRaw } as AdvancedAssumptions
-  for (const key of ADVANCED_NUMERIC_KEYS) {
-    const value = advancedRaw[key]
-    if (!inLimit(value, ADVANCED_LIMITS[key])) return null
-    advanced[key] = value
+  const advancedNumeric = {
+    tireWidth: lerp(stateA.advanced.tireWidth, stateB.advanced.tireWidth, t),
+    headsetLowerStack: lerp(
+      stateA.advanced.headsetLowerStack,
+      stateB.advanced.headsetLowerStack,
+      t,
+    ),
+    hoodForward: lerp(stateA.advanced.hoodForward, stateB.advanced.hoodForward, t),
+    hoodRise: lerp(stateA.advanced.hoodRise, stateB.advanced.hoodRise, t),
   }
 
-  const height = riderRaw.height
-  const inseam = riderRaw.inseam
-  if (!inLimit(height, FIELD_LIMITS.riderHeight) || !inLimit(inseam, FIELD_LIMITS.riderInseam)) {
-    return null
+  const rider: RiderInputs = {
+    height: lerp(stateA.rider.height, stateB.rider.height, t),
+    inseam: lerp(stateA.rider.inseam, stateB.rider.inseam, t),
   }
-  const rider: RiderInputs = { height, inseam }
   if (getRiderError(rider) !== null) return null
 
-  const saddleRaw = raw.saddleOverride
-  let saddleOverride: number | null = null
-  if (saddleRaw !== null && saddleRaw !== undefined) {
-    if (!inLimit(saddleRaw, FIELD_LIMITS.saddleHeight)) return null
-    saddleOverride = saddleRaw
+  const bikeA = sideA.model.bike
+  const bikeB = sideB.model.bike
+  const wheelStandard =
+    t < 0.5 ? stateA.advanced.wheelStandard : stateB.advanced.wheelStandard
+  const advanced: AdvancedAssumptions = {
+    wheelStandard,
+    ...advancedNumeric,
+  }
+  const params: GeometryParams = {
+    ...geometry,
+    ...advanced,
+    saddleHeight: lerp(bikeA.params.saddleHeight, bikeB.params.saddleHeight, t),
+    saddleForeAft: lerp(bikeA.params.saddleForeAft, bikeB.params.saddleForeAft, t),
   }
 
-  const saddleForeAftRaw = raw.saddleForeAftOverride
-  let saddleForeAftOverride: number | null = null
-  if (saddleForeAftRaw !== null && saddleForeAftRaw !== undefined) {
-    if (!inLimit(saddleForeAftRaw, FIELD_LIMITS.saddleForeAft)) return null
-    saddleForeAftOverride = saddleForeAftRaw
-  }
+  const beadSeatDiameter = lerp(bikeA.beadSeatDiameter, bikeB.beadSeatDiameter, t)
+  const result = solveGeometry(params, { beadSeatDiameter })
+  if (!result.ok) return null
 
-  return { geometry, advanced, rider, saddleOverride, saddleForeAftOverride }
-}
-
-export function serializeCompareSlots(slots: CompareSlots): string | null {
-  if (slots.A === null && slots.B === null) return null
-  return JSON.stringify({
-    v: 1,
-    A: slots.A ? cloneSavedSetup(slots.A) : null,
-    B: slots.B ? cloneSavedSetup(slots.B) : null,
-  })
-}
-
-export function parseCompareSlots(raw: string | null): CompareSlots {
-  if (!raw) return createEmptySlots()
-  try {
-    const parsed: unknown = JSON.parse(raw)
-    if (!isRecord(parsed) || parsed.v !== 1) return createEmptySlots()
-    return {
-      A: parseSavedSetup(parsed.A),
-      B: parseSavedSetup(parsed.B),
-    }
-  } catch {
-    return createEmptySlots()
-  }
-}
-
-export function getSavedSlotTitle(saved: SavedSetup): string {
-  const preset = getActivePreset(savedSetupToState(saved, 'metric'))
-  return preset?.name ?? 'Custom setup'
-}
-
-export function getSavedSlotSummary(saved: SavedSetup, units: UnitSystem): string {
-  const targetSaddle = getTargetSaddleHeight(savedSetupToState(saved, units))
-  return `${formatRiderHeight(saved.rider.height, units)} rider · ${formatFitLength(targetSaddle, units)} saddle · ${formatFitLength(saved.geometry.wheelbase, units)} wheelbase`
-}
-
-export function buildCompareSide(
-  id: CompareSlotId,
-  saved: SavedSetup,
-  units: UnitSystem,
-): CompareSide {
-  const state = savedSetupToState(saved, units)
-  const preset = getActivePreset(state)
-  const riderError = getRiderError(state.rider)
-  const result = solveGeometry(toGeometryParams(state))
-  const errors = [
-    ...(result.ok ? [] : result.errors),
-    ...(riderError ? [riderError] : []),
-  ]
-  const model = result.ok && riderError === null ? buildRiderModel(result.geometry, state.rider) : null
-
-  return {
-    id,
-    saved,
-    state,
-    title: preset?.name ?? 'Custom setup',
-    summary: getSavedSlotSummary(saved, units),
-    presetId: preset?.id ?? null,
-    result,
-    geometryError: !result.ok,
-    model,
-    errors,
-  }
+  const model = buildRiderModel(result.geometry, rider)
+  return { geometry: result.geometry, model }
 }

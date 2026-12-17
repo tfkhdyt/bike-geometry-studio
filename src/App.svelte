@@ -6,19 +6,7 @@
   import Icon from './lib/components/Icon.svelte'
   import InputField from './lib/components/InputField.svelte'
   import PlaybackToolbar from './lib/components/PlaybackToolbar.svelte'
-  import {
-    COMPARE_SLOT_IDS,
-    COMPARE_STORAGE_KEY,
-    createEmptySlots,
-    getSavedSlotSummary,
-    getSavedSlotTitle,
-    parseCompareSlots,
-    savedSetupToState,
-    serializeCompareSlots,
-    toSavedSetup,
-    type CompareSlots,
-    type CompareSlotId,
-  } from './lib/compare'
+  import type { CompareSideId } from './lib/compare'
   import {
     FIELD_LIMITS,
     WHEEL_STANDARDS,
@@ -29,18 +17,35 @@
   } from './lib/geometry'
   import { buildRiderModel, type RiderInputs } from './lib/fit'
   import {
-    PRESETS,
-    applyPreset,
     createDefaultState,
-    getActivePreset,
-    getPreset,
     getMaxSaddleHeight,
     getRiderError,
     getTargetSaddleHeight,
     toGeometryParams,
-    type PresetId,
     type SetupState,
   } from './lib/setup'
+  import {
+    EDITOR_STATE_STORAGE_KEY,
+    LEGACY_COMPARE_STORAGE_KEY,
+    LEGACY_SETUPS_STORAGE_KEY,
+    MAX_SETUP_NAME_LENGTH,
+    SETUPS_STORAGE_KEY,
+    createSetupId,
+    getSavedSetupSummary,
+    migrateLegacyCompareSlots,
+    normalizeSetupName,
+    parseEditorMeta,
+    parseSetups,
+    savedSetupMatchesState,
+    savedSetupToState,
+    serializeEditorMeta,
+    serializeSetups,
+    sortSavedSetups,
+    toSavedSetup,
+    updateSavedSetupRecord,
+    validateSetupName,
+    type SavedSetupRecord,
+  } from './lib/setups'
   import { decodeSetupFromSearch, encodeSetupForUrl } from './lib/urlState'
   import {
     formatCalloutLength,
@@ -58,22 +63,73 @@
 
   const initialSearch = typeof window !== 'undefined' ? window.location.search : ''
 
-  function loadSavedCompareSlots(): CompareSlots {
-    if (typeof window === 'undefined') return createEmptySlots()
+  function loadSavedSetups(): SavedSetupRecord[] {
+    if (typeof window === 'undefined') return []
     try {
-      return parseCompareSlots(window.localStorage.getItem(COMPARE_STORAGE_KEY))
+      const current = window.localStorage.getItem(SETUPS_STORAGE_KEY)
+      if (current !== null) return parseSetups(current, 2)
+
+      let migrated: SavedSetupRecord[] = []
+      const v1 = window.localStorage.getItem(LEGACY_SETUPS_STORAGE_KEY)
+      if (v1 !== null) {
+        migrated = parseSetups(v1, 1)
+        window.localStorage.removeItem(LEGACY_SETUPS_STORAGE_KEY)
+      }
+
+      if (migrated.length === 0) {
+        const legacy = window.localStorage.getItem(LEGACY_COMPARE_STORAGE_KEY)
+        if (legacy !== null) {
+          migrated = migrateLegacyCompareSlots(legacy)
+          window.localStorage.removeItem(LEGACY_COMPARE_STORAGE_KEY)
+        }
+      }
+
+      const serialized = serializeSetups(migrated)
+      if (serialized) window.localStorage.setItem(SETUPS_STORAGE_KEY, serialized)
+      return migrated
     } catch {
-      return createEmptySlots()
+      // Storage can be blocked in private or embedded contexts.
+    }
+    return []
+  }
+
+  function loadEditorMeta() {
+    if (typeof window === 'undefined') return null
+    try {
+      return parseEditorMeta(window.localStorage.getItem(EDITOR_STATE_STORAGE_KEY))
+    } catch {
+      return null
     }
   }
+
+  type DialogMode = 'save' | 'rename' | 'load' | 'delete' | null
+
+  const initialSetups = loadSavedSetups()
+  const initialMeta = loadEditorMeta()
+  const initialActiveId =
+    initialMeta &&
+    initialMeta.search === initialSearch &&
+    initialMeta.activeId &&
+    initialSetups.some((record) => record.id === initialMeta.activeId)
+      ? initialMeta.activeId
+      : null
 
   let setup: SetupState = $state(decodeSetupFromSearch(initialSearch))
   let playing = $state(!prefersReducedMotion)
   let cadence = $state(80)
   let crankAngle = $state(0)
   let showCallouts = $state(true)
-  let compareSlots = $state<CompareSlots>(loadSavedCompareSlots())
-  let compareMode = $state(false)
+  let savedSetups = $state<SavedSetupRecord[]>(initialSetups)
+  let activeSavedId = $state<string | null>(initialActiveId)
+  let selectedSavedId = $state<string | null>(initialActiveId)
+  let dialogMode = $state<DialogMode>(null)
+  let dialogTargetId = $state<string | null>(null)
+  let nameDraft = $state('')
+  let nameError = $state<string | null>(null)
+  let compareChooserOpen = $state(false)
+  let comparePickA = $state('')
+  let comparePickB = $state('')
+  let activeCompare = $state<Record<CompareSideId, SavedSetupRecord> | null>(null)
   let copyState = $state<'idle' | 'copied' | 'failed'>('idle')
   let copyTimer: ReturnType<typeof setTimeout> | undefined
 
@@ -89,10 +145,33 @@
     ...(riderError ? [riderError] : []),
   ])
 
-  const activePreset = $derived(getActivePreset(setup))
-  const setupName = $derived(activePreset?.name ?? 'Custom setup')
+  const activeSaved = $derived(
+    activeSavedId ? savedSetups.find((record) => record.id === activeSavedId) ?? null : null,
+  )
+  const selectedSaved = $derived(
+    selectedSavedId
+      ? savedSetups.find((record) => record.id === selectedSavedId) ?? null
+      : null,
+  )
+  const sortedSavedSetups = $derived(sortSavedSetups(savedSetups))
+  const dialogTarget = $derived(
+    dialogTargetId ? savedSetups.find((record) => record.id === dialogTargetId) ?? null : null,
+  )
+  const setupTitle = $derived(activeSaved?.name ?? 'Current setup')
+  const hasUnsavedChanges = $derived(
+    activeSaved !== null && !savedSetupMatchesState(activeSaved.setup, setup),
+  )
   const setupSummary = $derived(
-    activePreset?.summary ?? 'Edited from a preset, inputs no longer match a saved setup',
+    activeSaved
+      ? getSavedSetupSummary(activeSaved.setup, setup.units)
+      : 'Custom geometry and rider values, not saved yet.',
+  )
+  const comparePicksValid = $derived(
+    comparePickA !== '' &&
+      comparePickB !== '' &&
+      comparePickA !== comparePickB &&
+      savedSetups.some((record) => record.id === comparePickA) &&
+      savedSetups.some((record) => record.id === comparePickB),
   )
 
   const maxSaddleHeight = $derived(getMaxSaddleHeight(setup))
@@ -116,31 +195,31 @@
     geometry
       ? [
           {
+            label: 'Fork length (axle to crown)',
+            value: formatCalloutLength(geometry.forkLength, setup.units, 1),
+            warn: geometry.warnings.some((warning) => warning.startsWith('Fork length')),
+          },
+          {
             label: 'Fork offset',
             value: formatCalloutLength(geometry.forkOffset, setup.units, 1),
-            warn: geometry.warnings.length > 0,
+            warn: geometry.warnings.some((warning) => warning.startsWith('Fork offset')),
+          },
+          {
+            label: 'Effective top tube',
+            value: formatFitLength(geometry.effectiveTopTube, setup.units),
+            warn: false,
           },
           {
             label: 'Wheel radius',
             value: formatFitLength(geometry.wheelRadius, setup.units),
             warn: false,
           },
-          {
-            label: 'Stack',
-            value: formatFitLength(geometry.stack, setup.units),
-            warn: false,
-          },
-          {
-            label: 'Reach',
-            value: formatFitLength(geometry.reach, setup.units),
-            warn: false,
-          },
         ]
       : [
+          { label: 'Fork length (axle to crown)', value: 'n/a', warn: false },
           { label: 'Fork offset', value: 'n/a', warn: false },
+          { label: 'Effective top tube', value: 'n/a', warn: false },
           { label: 'Wheel radius', value: 'n/a', warn: false },
-          { label: 'Stack', value: 'n/a', warn: false },
-          { label: 'Reach', value: 'n/a', warn: false },
         ],
   )
 
@@ -149,27 +228,6 @@
   )
 
   const canSaveCurrent = $derived(geometry !== null && riderModel !== null && errors.length === 0)
-  const slotViews = $derived(
-    COMPARE_SLOT_IDS.map((id) => {
-      const saved = compareSlots[id]
-      return {
-        id,
-        saved,
-        title: saved ? getSavedSlotTitle(saved) : 'Empty slot',
-        summary: saved
-          ? getSavedSlotSummary(saved, setup.units)
-          : id === 'A'
-            ? 'Save the current setup as A.'
-            : 'Change inputs, then save the second setup as B.',
-      }
-    }),
-  )
-  const compareReady = $derived(compareSlots.A !== null && compareSlots.B !== null)
-  const activeCompare = $derived(
-    compareMode && compareSlots.A !== null && compareSlots.B !== null
-      ? { A: compareSlots.A, B: compareSlots.B }
-      : null,
-  )
 
   // Forward pedaling turns the crank clockwise in math coordinates, so the math
   // angle decreases as the animation plays.
@@ -202,13 +260,21 @@
         // Some embedded or file-based previews block history updates.
       }
     }
+    try {
+      window.localStorage.setItem(
+        EDITOR_STATE_STORAGE_KEY,
+        serializeEditorMeta({ activeId: activeSavedId, search: query }),
+      )
+    } catch {
+      // Storage can be blocked in private or embedded contexts.
+    }
   })
 
   $effect(() => {
-    const raw = serializeCompareSlots(compareSlots)
+    const raw = serializeSetups(savedSetups)
     try {
-      if (raw === null) window.localStorage.removeItem(COMPARE_STORAGE_KEY)
-      else window.localStorage.setItem(COMPARE_STORAGE_KEY, raw)
+      if (raw === null) window.localStorage.removeItem(SETUPS_STORAGE_KEY)
+      else window.localStorage.setItem(SETUPS_STORAGE_KEY, raw)
     } catch {
       // Storage can be blocked in private or embedded contexts.
     }
@@ -223,6 +289,11 @@
   onDestroy(() => {
     if (copyTimer) clearTimeout(copyTimer)
   })
+
+  function autofocus(node: HTMLInputElement) {
+    node.focus()
+    node.select()
+  }
 
   function setGeometry<K extends keyof FrameGeometry>(field: K, value: number): void {
     setup.geometry[field] = value
@@ -263,13 +334,13 @@
     setup.units = units
   }
 
-  function selectPreset(id: PresetId): void {
-    setup = applyPreset(setup, getPreset(id))
-  }
-
   function resetAll(): void {
-    compareMode = false
+    activeCompare = null
     setup = createDefaultState()
+    activeSavedId = null
+    selectedSavedId = null
+    closeDialog()
+    compareChooserOpen = false
     crankAngle = 0
     cadence = 80
     playing = !prefersReducedMotion
@@ -296,35 +367,195 @@
     playing = false
   }
 
-  function saveCurrentToSlot(id: CompareSlotId): void {
+  function handleSavedSetupSelect(event: Event): void {
+    const value = (event.currentTarget as HTMLSelectElement).value
+    selectedSavedId = value || null
+  }
+
+  function openSaveDialog(): void {
     if (!canSaveCurrent) return
-    compareSlots[id] = toSavedSetup(setup)
+    dialogMode = 'save'
+    dialogTargetId = null
+    nameDraft = ''
+    nameError = null
+    compareChooserOpen = false
   }
 
-  function clearSlot(id: CompareSlotId): void {
-    compareSlots[id] = null
+  function updateActiveSetup(): void {
+    if (!activeSaved || !hasUnsavedChanges || !canSaveCurrent) return
+    savedSetups = updateSavedSetupRecord(savedSetups, activeSaved.id, setup)
+    selectedSavedId = activeSaved.id
+    closeDialog()
   }
 
-  function loadSlot(id: CompareSlotId): void {
-    const saved = compareSlots[id]
-    if (!saved) return
-    setup = savedSetupToState(saved, setup.units)
+  function openRenameDialog(): void {
+    const record = selectedSaved
+    if (!record) return
+    dialogMode = 'rename'
+    dialogTargetId = record.id
+    nameDraft = record.name
+    nameError = null
+    compareChooserOpen = false
   }
 
-  function openCompare(): void {
-    if (!compareReady) return
-    compareMode = true
+  function requestLoadSelected(): void {
+    const record = selectedSaved
+    if (!record) return
+    if (hasUnsavedChanges) {
+      dialogMode = 'load'
+      dialogTargetId = record.id
+      nameError = null
+      compareChooserOpen = false
+      return
+    }
+    applyLoad(record.id)
+  }
+
+  function applyLoad(id: string): void {
+    const record = savedSetups.find((entry) => entry.id === id)
+    if (!record) {
+      closeDialog()
+      return
+    }
+    setup = savedSetupToState(record.setup, setup.units)
+    activeSavedId = record.id
+    selectedSavedId = record.id
+    compareChooserOpen = false
+    closeDialog()
+  }
+
+  function confirmLoad(): void {
+    if (!dialogTargetId) {
+      closeDialog()
+      return
+    }
+    applyLoad(dialogTargetId)
+  }
+
+  function openDeleteDialog(): void {
+    const record = selectedSaved
+    if (!record) return
+    dialogMode = 'delete'
+    dialogTargetId = record.id
+    nameError = null
+    compareChooserOpen = false
+  }
+
+  function confirmDelete(): void {
+    const id = dialogTargetId
+    if (!id) {
+      closeDialog()
+      return
+    }
+    savedSetups = savedSetups.filter((record) => record.id !== id)
+    if (activeSavedId === id) activeSavedId = null
+    if (selectedSavedId === id) selectedSavedId = activeSavedId
+    closeDialog()
+  }
+
+  function closeDialog(): void {
+    dialogMode = null
+    dialogTargetId = null
+    nameDraft = ''
+    nameError = null
+  }
+
+  function submitNameDialog(event: SubmitEvent): void {
+    event.preventDefault()
+    const isRename = dialogMode === 'rename'
+    const error = validateSetupName(
+      nameDraft,
+      savedSetups,
+      isRename ? dialogTargetId ?? undefined : undefined,
+    )
+    if (error) {
+      nameError = error
+      return
+    }
+    const name = normalizeSetupName(nameDraft)
+
+    if (dialogMode === 'save') {
+      if (!canSaveCurrent) {
+        closeDialog()
+        return
+      }
+      const id = createSetupId(savedSetups.map((record) => record.id))
+      const record: SavedSetupRecord = {
+        id,
+        name,
+        setup: toSavedSetup(setup),
+      }
+      savedSetups = [...savedSetups, record]
+      activeSavedId = id
+      selectedSavedId = id
+      closeDialog()
+      return
+    }
+
+    if (isRename && dialogTargetId) {
+      const id = dialogTargetId
+      savedSetups = savedSetups.map((record) =>
+        record.id === id ? { ...record, name } : record,
+      )
+      closeDialog()
+    }
+  }
+
+  function openCompareChooser(): void {
+    if (savedSetups.length < 2) return
+    compareChooserOpen = true
+    closeDialog()
+    const sorted = sortSavedSetups(savedSetups)
+    const aId =
+      activeSavedId && savedSetups.some((record) => record.id === activeSavedId)
+        ? activeSavedId
+        : sorted[0].id
+    const bId = sorted.find((record) => record.id !== aId)?.id ?? sorted[1].id
+    comparePickA = aId
+    comparePickB = bId
+  }
+
+  function closeCompareChooser(): void {
+    compareChooserOpen = false
+  }
+
+  function startCompare(): void {
+    if (!comparePicksValid) return
+    const recordA = savedSetups.find((record) => record.id === comparePickA)
+    const recordB = savedSetups.find((record) => record.id === comparePickB)
+    if (!recordA || !recordB) return
+    activeCompare = { A: recordA, B: recordB }
+    compareChooserOpen = false
     scrollToTop()
+  }
+
+  function submitCompareChooser(event: SubmitEvent): void {
+    event.preventDefault()
+    startCompare()
   }
 
   function closeCompare(): void {
-    compareMode = false
+    activeCompare = null
     scrollToTop()
   }
 
-  function editSlot(id: CompareSlotId): void {
-    loadSlot(id)
-    closeCompare()
+  function editCompareSide(id: CompareSideId): void {
+    const record = activeCompare?.[id]
+    if (!record) return
+    setup = savedSetupToState(record.setup, setup.units)
+    activeSavedId = record.id
+    selectedSavedId = record.id
+    activeCompare = null
+    scrollToTop()
+  }
+
+  function handleWindowKeydown(event: KeyboardEvent): void {
+    if (event.key !== 'Escape') return
+    if (dialogMode !== null) {
+      closeDialog()
+    } else if (compareChooserOpen) {
+      compareChooserOpen = false
+    }
   }
 
   async function copyLink(): Promise<void> {
@@ -364,6 +595,8 @@
   }
 </script>
 
+<svelte:window onkeydown={handleWindowKeydown} />
+
 <div class="app-shell">
   <header class="site-header">
     <div class="brand">
@@ -375,11 +608,14 @@
           stroke-linecap="round"
           stroke-linejoin="round"
         >
-          <circle cx="14" cy="29" r="10" />
-          <circle cx="42" cy="29" r="10" />
-          <path d="M14 29 25 13h12l5 16M25 13l6 16H14M37 13l-4-6h7" />
+          <circle cx="14" cy="30" r="10" />
+          <circle cx="42" cy="30" r="10" />
+          <path d="M14 30 21.8 15h15l1.2 4 4 11M38 19 26.8 32.2 14 30M26.8 32.2 21.8 15" />
+          <path
+            d="M21.8 15l-1.3-4.5M16.5 10.5h8.8M36.8 15l1.7-4.5M35 10.5h5.5a2 2 0 0 1 2 2v1.8"
+          />
         </g>
-        <circle cx="39.5" cy="29" r="2.8" fill="var(--accent)" />
+        <circle cx="42" cy="30" r="2.8" fill="var(--accent)" />
       </svg>
       <div class="brand-text">
         <span class="brand-name">Bike Geometry Studio</span>
@@ -402,7 +638,7 @@
           onclick={() => setUnits('imperial')}>Imperial</button
         >
       </div>
-      {#if !compareMode}
+      {#if !activeCompare}
         <button type="button" class="btn btn-quiet" onclick={copyLink}>
           <Icon name={copyState === 'copied' ? 'check' : 'copy'} size={16} />
           <span aria-live="polite">{copyLabel}</span>
@@ -418,7 +654,7 @@
   <main>
     {#if activeCompare}
       <CompareView
-        slots={activeCompare}
+        setups={activeCompare}
         units={setup.units}
         {crankAngle}
         {crankDisplay}
@@ -430,104 +666,232 @@
         onCrankChange={handleCrankChange}
         onToggleCallouts={() => (showCallouts = !showCallouts)}
         onBack={closeCompare}
-        onEdit={editSlot}
+        onEdit={editCompareSide}
       />
     {:else}
-    <section class="setup-bar" aria-label="Bike presets">
-      <div class="preset-group">
-        <span class="bar-label">Setup</span>
-        <div class="preset-chips" role="group" aria-label="Presets">
-          {#each PRESETS as preset (preset.id)}
-            <button
-              type="button"
-              class="preset-chip"
-              class:active={activePreset?.id === preset.id}
-              aria-pressed={activePreset?.id === preset.id}
-              title={preset.summary}
-              onclick={() => selectPreset(preset.id)}
-            >
-              {preset.name}
-            </button>
-          {/each}
-          {#if !activePreset}
-            <span class="custom-badge"><span class="custom-dot"></span>Custom</span>
-          {/if}
-        </div>
-      </div>
-      <p class="setup-note">{setupSummary}</p>
-    </section>
-
-    <section class="compare-bar" aria-label="Compare setups">
-      <div class="compare-bar-head">
-        <div class="compare-bar-title">
-          <span class="bar-label">Compare</span>
-          <p>Save two setups in this browser, then compare their drawings, inputs, and fit outcomes side by side.</p>
-        </div>
-        <button
-          type="button"
-          class="compare-go"
-          disabled={!compareReady}
-          title={compareReady ? 'Compare setup A and setup B' : 'Save both slots to compare'}
-          onclick={openCompare}
-        >
-          <Icon name="compare" size={17} />
-          <span>Compare A + B</span>
-          <Icon name="arrowRight" size={16} />
-        </button>
-      </div>
-
-      <div class="compare-slots">
-        {#each slotViews as slot (slot.id)}
-          <div class="compare-slot" class:compare-slot-filled={slot.saved !== null}>
-            <span class={`slot-badge slot-badge-${slot.id.toLowerCase()}`}>{slot.id}</span>
-            <div class="slot-info">
-              <span class="slot-title">{slot.title}</span>
-              <span class="slot-summary">{slot.summary}</span>
-            </div>
-            {#if slot.saved}
-              <div class="slot-actions">
-                <button
-                  type="button"
-                  class="slot-btn"
-                  title={`Load saved setup ${slot.id} into the editor`}
-                  onclick={() => loadSlot(slot.id)}
-                >
-                  Load
-                </button>
-                <button
-                  type="button"
-                  class="slot-btn"
-                  disabled={!canSaveCurrent}
-                  title={canSaveCurrent ? `Replace slot ${slot.id} with the current setup` : 'Fix geometry errors before saving'}
-                  onclick={() => saveCurrentToSlot(slot.id)}
-                >
-                  Replace
-                </button>
-                <button
-                  type="button"
-                  class="slot-icon-btn"
-                  aria-label={`Clear saved setup ${slot.id}`}
-                  title={`Clear saved slot ${slot.id}`}
-                  onclick={() => clearSlot(slot.id)}
-                >
-                  <Icon name="close" size={15} />
-                </button>
-              </div>
-            {:else}
-              <button
-                type="button"
-                class="slot-btn slot-btn-save"
-                disabled={!canSaveCurrent}
-                title={canSaveCurrent ? `Save the current setup as ${slot.id}` : 'Fix geometry errors before saving'}
-                onclick={() => saveCurrentToSlot(slot.id)}
-              >
-                <Icon name="save" size={14} />
-                <span>Save current</span>
-              </button>
+    <section class="setups-bar" aria-label="Setups">
+      <div class="setups-bar-head">
+        <div class="setups-current">
+          <div class="setups-current-line">
+            <span class="bar-label">Setup</span>
+            <span class="setup-current-name">{setupTitle}</span>
+            {#if hasUnsavedChanges}
+              <span class="unsaved-badge">Unsaved changes</span>
             {/if}
           </div>
-        {/each}
+          <p class="setups-note">{setupSummary}</p>
+        </div>
+        <div class="setups-actions">
+          <button
+            type="button"
+            class="setup-action-btn"
+            disabled={!activeSaved || !hasUnsavedChanges || !canSaveCurrent}
+            title={!activeSaved
+              ? 'Load or save a setup first'
+              : !canSaveCurrent
+                ? 'Fix geometry errors before updating'
+                : !hasUnsavedChanges
+                  ? 'No unsaved changes to update'
+                  : `Overwrite saved setup ${activeSaved.name} with current changes`}
+            onclick={updateActiveSetup}
+          >
+            <Icon name="save" size={14} />
+            <span>Update setup</span>
+          </button>
+          <button
+            type="button"
+            class="setup-action-btn setup-action-primary"
+            disabled={!canSaveCurrent}
+            title={canSaveCurrent
+              ? 'Save the current setup as a new named setup'
+              : 'Fix geometry errors before saving'}
+            onclick={openSaveDialog}
+          >
+            <Icon name="save" size={14} />
+            <span>Save as new setup</span>
+          </button>
+          <button
+            type="button"
+            class="compare-go"
+            disabled={savedSetups.length < 2}
+            title={savedSetups.length < 2
+              ? 'Save at least two setups to compare'
+              : 'Choose two saved setups to compare'}
+            onclick={openCompareChooser}
+          >
+            <Icon name="compare" size={17} />
+            <span>Compare setups</span>
+            <Icon name="arrowRight" size={16} />
+          </button>
+        </div>
       </div>
+
+      <div class="setups-library">
+        <label class="bar-label" for="saved-setup-select">Saved setups</label>
+        <select
+          id="saved-setup-select"
+          class="select-input setup-select"
+          value={selectedSavedId ?? ''}
+          onchange={handleSavedSetupSelect}
+        >
+          <option value="" disabled>Select a saved setup</option>
+          {#each sortedSavedSetups as record (record.id)}
+            <option value={record.id}>{record.name}</option>
+          {/each}
+        </select>
+        <div class="setups-library-actions">
+          <button
+            type="button"
+            class="setup-action-btn"
+            disabled={!selectedSaved}
+            title="Load the picked saved setup into the editor"
+            onclick={requestLoadSelected}
+          >
+            Load
+          </button>
+          <button
+            type="button"
+            class="setup-action-btn"
+            disabled={!selectedSaved}
+            title="Rename the picked saved setup"
+            onclick={openRenameDialog}
+          >
+            Rename
+          </button>
+          <button
+            type="button"
+            class="setup-action-btn"
+            disabled={!selectedSaved}
+            title="Delete the picked saved setup"
+            onclick={openDeleteDialog}
+          >
+            Delete
+          </button>
+        </div>
+        {#if savedSetups.length === 0}
+          <p class="setups-empty">No saved setups yet. Save the current setup to build a library.</p>
+        {/if}
+      </div>
+
+      {#if dialogMode === 'save' || dialogMode === 'rename'}
+        <form
+          class="setups-dialog"
+          aria-labelledby="setup-dialog-title"
+          onsubmit={submitNameDialog}
+        >
+          <div class="dialog-head">
+            <h2 id="setup-dialog-title">
+              {dialogMode === 'save' ? 'Save as new setup' : 'Rename setup'}
+            </h2>
+            <p class="dialog-copy">
+              {dialogMode === 'save'
+                ? 'Save the current geometry, assumptions, and rider as a new setup.'
+                : 'Change the name of the picked saved setup.'}
+            </p>
+          </div>
+          <label class="dialog-label" for="setup-name-input">Setup name</label>
+          <input
+            id="setup-name-input"
+            class="text-input"
+            type="text"
+            maxlength={MAX_SETUP_NAME_LENGTH}
+            placeholder="e.g., Road fit"
+            bind:value={nameDraft}
+            oninput={() => (nameError = null)}
+            use:autofocus
+            aria-invalid={nameError ? 'true' : undefined}
+            aria-describedby={nameError ? 'setup-name-error' : undefined}
+          />
+          {#if nameError}
+            <p class="dialog-error" id="setup-name-error" role="alert">{nameError}</p>
+          {/if}
+          <div class="dialog-actions">
+            <button type="submit" class="setup-action-btn setup-action-primary">Save</button>
+            <button type="button" class="setup-action-btn" onclick={closeDialog}>Cancel</button>
+          </div>
+        </form>
+      {:else if dialogMode === 'load'}
+        <div class="setups-dialog" role="dialog" aria-labelledby="load-dialog-title">
+          <div class="dialog-head">
+            <h2 id="load-dialog-title">Load {dialogTarget?.name ?? 'setup'}?</h2>
+            <p class="dialog-copy">Unsaved changes to {setupTitle} will be lost.</p>
+          </div>
+          <div class="dialog-actions">
+            <button type="button" class="setup-action-btn setup-action-primary" onclick={confirmLoad}>
+              Load
+            </button>
+            <button type="button" class="setup-action-btn" onclick={closeDialog}>Cancel</button>
+          </div>
+        </div>
+      {:else if dialogMode === 'delete'}
+        <div class="setups-dialog" role="dialog" aria-labelledby="delete-dialog-title">
+          <div class="dialog-head">
+            <h2 id="delete-dialog-title">Delete {dialogTarget?.name ?? 'setup'}?</h2>
+            <p class="dialog-copy">
+              This removes the saved setup from this browser. The current editor values stay as they are.
+            </p>
+          </div>
+          <div class="dialog-actions">
+            <button
+              type="button"
+              class="setup-action-btn setup-action-danger"
+              onclick={confirmDelete}
+            >
+              Delete
+            </button>
+            <button type="button" class="setup-action-btn" onclick={closeDialog}>Cancel</button>
+          </div>
+        </div>
+      {/if}
+
+      {#if compareChooserOpen}
+        <form
+          class="setups-dialog compare-chooser"
+          aria-labelledby="compare-chooser-title"
+          onsubmit={submitCompareChooser}
+        >
+          <div class="dialog-head">
+            <h2 id="compare-chooser-title">Compare setups</h2>
+            <p class="dialog-copy">Choose two different saved setups to compare side by side.</p>
+          </div>
+          <div class="compare-chooser-fields">
+            <label class="compare-pick">
+              <span class="compare-pick-label">
+                <span class="side-badge side-badge-sm">A</span>
+                Setup A
+              </span>
+              <select class="select-input setup-select" bind:value={comparePickA}>
+                {#each sortedSavedSetups as record (record.id)}
+                  <option value={record.id}>{record.name}</option>
+                {/each}
+              </select>
+            </label>
+            <label class="compare-pick">
+              <span class="compare-pick-label">
+                <span class="side-badge side-badge-sm side-badge-b">B</span>
+                Setup B
+              </span>
+              <select class="select-input setup-select" bind:value={comparePickB}>
+                {#each sortedSavedSetups as record (record.id)}
+                  <option value={record.id}>{record.name}</option>
+                {/each}
+              </select>
+            </label>
+          </div>
+          {#if !comparePicksValid}
+            <p class="dialog-hint">Choose two different saved setups.</p>
+          {/if}
+          <div class="dialog-actions">
+            <button type="submit" class="compare-go" disabled={!comparePicksValid}>
+              <Icon name="compare" size={17} />
+              <span>Compare</span>
+            </button>
+            <button type="button" class="setup-action-btn" onclick={closeCompareChooser}>
+              Cancel
+            </button>
+          </div>
+        </form>
+      {/if}
     </section>
 
     <div class="workspace">
@@ -571,13 +935,24 @@
             onchange={(value) => setGeometry('headTubeAngle', value)}
           />
           <InputField
-            id="effective-top-tube"
-            label="Effective top tube"
-            value={setup.geometry.effectiveTopTube}
-            {...FIELD_LIMITS.effectiveTopTube}
+            id="frame-stack"
+            label="Frame stack"
+            value={setup.geometry.frameStack}
+            {...FIELD_LIMITS.frameStack}
             kind="bike"
             units={setup.units}
-            onchange={(value) => setGeometry('effectiveTopTube', value)}
+            hint="BB center to head tube top, vertical"
+            onchange={(value) => setGeometry('frameStack', value)}
+          />
+          <InputField
+            id="frame-reach"
+            label="Frame reach"
+            value={setup.geometry.frameReach}
+            {...FIELD_LIMITS.frameReach}
+            kind="bike"
+            units={setup.units}
+            hint="BB center to head tube top, horizontal"
+            onchange={(value) => setGeometry('frameReach', value)}
           />
           <InputField
             id="bb-drop"
@@ -673,7 +1048,7 @@
             kind="rider"
             units={setup.units}
             error={riderError}
-            hint="Sets saddle height to the heel on the 6 o’clock pedal"
+            hint="Sets default saddle height from the heel on the 6 o’clock pedal"
             onchange={(value) => setRider('inseam', value)}
           />
         </section>
@@ -714,14 +1089,14 @@
               onchange={(value) => setAdvanced('tireWidth', value)}
             />
             <InputField
-              id="fork-length"
-              label="Fork length"
-              value={setup.advanced.forkLength}
-              {...FIELD_LIMITS.forkLength}
+              id="headset-lower-stack"
+              label="Headset lower stack"
+              value={setup.advanced.headsetLowerStack}
+              {...FIELD_LIMITS.headsetLowerStack}
               kind="bike"
               units={setup.units}
-              hint="Axle to crown; fork offset is solved"
-              onchange={(value) => setAdvanced('forkLength', value)}
+              hint="Fork crown race to head tube bottom; subtracted from axle-to-crown fork length"
+              onchange={(value) => setAdvanced('headsetLowerStack', value)}
             />
             <InputField
               id="hood-forward"
@@ -754,8 +1129,8 @@
               onaction={resetSaddleToInseam}
               hint={
                 saddleOverrideActive
-                  ? `Manual; auto uses ${formatRiderInseam(setup.rider.inseam, setup.units)}`
-                  : 'Heel on 6 o’clock pedal; follows inseam'
+                  ? `Manual; auto follows ${formatRiderInseam(setup.rider.inseam, setup.units)} inseam`
+                  : 'Saddle top to BB center; follows inseam at heel on 6 o’clock pedal'
               }
               onchange={setSaddleOverride}
             />
@@ -808,7 +1183,7 @@
           <div class="stage-head">
             <div class="stage-title">
               <p class="eyebrow">Side elevation</p>
-              <h1 class="stage-name">{setupName}</h1>
+              <h1 class="stage-name">{setupTitle}</h1>
             </div>
             <div class="stage-meta">
               <span class="rider-facts">{riderSummary}</span>
@@ -853,7 +1228,7 @@
                   {#each errors as message, index (index)}
                     <p>{message}</p>
                   {/each}
-                  <p class="error-hint">Adjust the inputs on the left, or choose a preset.</p>
+                  <p class="error-hint">Adjust the inputs on the left, or reset the setup.</p>
                 </div>
               </div>
             {/if}

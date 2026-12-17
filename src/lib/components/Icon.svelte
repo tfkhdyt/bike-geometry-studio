@@ -14,6 +14,7 @@
     | 'save'
     | 'arrowRight'
     | 'arrowLeft'
+    | 'switch'
 
   interface Props {
     name: IconName
@@ -73,5 +74,8 @@
     <path d="M5 12h14m-5.5-5.5L19 12l-5.5 5.5" />
   {:else if name === 'arrowLeft'}
     <path d="M19 12H5m5.5-5.5L5 12l5.5 5.5" />
+  {:else if name === 'switch'}
+    <path d="M4 8h13m-3.5-3.5L17 8l-3.5 3.5" />
+    <path d="M20 16H7m3.5-3.5L7 16l3.5 3.5" />
   {/if}
 </svg>

@@ -1,0 +1,55 @@
+# Bike Geometry Studio
+
+A 2D side-view workspace for exploring bike frame geometry against a rider.
+
+## Language
+
+**Current setup**:
+The editable bike and rider configuration in the editor. It includes geometry, advanced assumptions, rider height and inseam, saddle overrides, and the active display units.
+
+**Saved setup**:
+A named snapshot of a **Current setup** kept by the user. It stores geometry, advanced assumptions, rider inputs, and saddle overrides, but not the active display units.
+_Avoid_: Preset, slot, profile
+
+**Saved setup library**:
+The collection of **Saved setup** entries available in the editor.
+
+**Baseline setup**:
+The default numeric values used when a fresh **Current setup** loads and when Reset runs. The baseline has no saved name.
+
+**Unsaved changes**:
+Edits to a **Current setup** that differ from its active **Saved setup**.
+
+**Compare setup**:
+A **Saved setup** selected as side A or side B for comparison.
+
+**Side by side**:
+The comparison preview mode that draws both **Compare setup** entries at the same scale with their ground lines on one shared anchor.
+
+**Switch preview**:
+The comparison preview mode that shows one drawing and morphs between the two **Compare setup** entries on demand.
+_Avoid_: Overlay mode, animation mode
+
+**Frame stack**:
+Vertical distance from the bottom bracket centre to the head tube top centre.
+
+**Frame reach**:
+Horizontal distance from the bottom bracket centre to the head tube top centre.
+
+**Effective top tube**:
+Horizontal distance from the head tube top to the seat tube axis at the same height. It is solved from **Frame reach**, **Frame stack**, and seat tube angle.
+
+**Headset lower stack**:
+Distance along the steering axis from the frame head tube bottom to the fork crown race seat. It is subtracted from effective fork length to report axle-to-crown length.
+
+**Fork length**:
+Axle-to-crown length along the steering axis from the fork crown to the front axle projection, solved with **Fork offset** from **Frame stack**, **Frame reach**, and **Headset lower stack**.
+
+**Fork offset**:
+Perpendicular distance from the steering axis to the front axle. It is solved together with **Fork length**.
+
+**KOPS**:
+Knee over pedal spindle. The default saddle fore/aft rule that places the knee over the pedal spindle with the forward crank horizontal.
+
+**Saddle height**:
+The distance from the saddle top to the BB centre. This is the value shown and edited in Advanced assumptions, the fit readout, the compare table, and saved setup summaries. Its default follows the rider's inseam, measured from the saddle top to the heel resting on the 6 o'clock pedal.

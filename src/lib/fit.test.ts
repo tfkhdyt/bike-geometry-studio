@@ -16,15 +16,13 @@ import {
 import { FIELD_LIMITS, PEDAL_STACK, solveGeometry } from './geometry'
 import {
   getMaxSaddleHeight,
-  getPreset,
   getTargetSaddleHeight,
-  presetToState,
   toGeometryParams,
-  type PresetId,
 } from './setup'
+import { FIXTURE_IDS, fixtureState, type FixtureId } from './testFixtures'
 
-function modelForPreset(id: PresetId): RiderModel {
-  const state = presetToState(getPreset(id))
+function modelForFixture(id: FixtureId): RiderModel {
+  const state = fixtureState(id)
   const result = solveGeometry(toGeometryParams(state))
   if (!result.ok) throw new Error(result.errors.join(' '))
   return buildRiderModel(result.geometry, state.rider)
@@ -97,10 +95,10 @@ describe('kinematics helpers', () => {
   })
 })
 
-describe('fit model for the accepted presets', () => {
+describe('fit model for the test fixtures', () => {
   it('keeps knee, hip, back, and elbow angles inside the common ranges', () => {
-    for (const id of ['road', 'endurance', 'gravel'] as const) {
-      const model = modelForPreset(id)
+    for (const id of FIXTURE_IDS) {
+      const model = modelForFixture(id)
       expect(model.flags.armsUnreachable).toBe(false)
       expect(model.flags.legsUnreachableAtBottom).toBe(false)
       expect(model.flags.legsUnreachableAtTop).toBe(false)
@@ -115,14 +113,17 @@ describe('fit model for the accepted presets', () => {
     }
   })
 
-  it('keeps the saddle-to-heel-on-pedal distance equal to inseam', () => {
-    for (const id of ['road', 'endurance', 'gravel'] as const) {
-      const model = modelForPreset(id)
+  it('shows saddle height from saddle top to BB center while the heel reference equals inseam', () => {
+    for (const id of FIXTURE_IDS) {
+      const model = modelForFixture(id)
       const saddleHeight = metric(model, 'saddleHeight')
-      expect(saddleHeight.value).toBeCloseTo(model.rider.inseam, 6)
+      expect(saddleHeight.value).toBeCloseTo(
+        Math.hypot(model.bike.saddleTop.x, model.bike.saddleTop.y),
+        6,
+      )
       expect(saddleHeight.unit).toBe('length')
       expect(saddleHeight.status).toBe('neutral')
-      expect(saddleHeight.note).toBe('Saddle top to heel on 6 o’clock pedal')
+      expect(saddleHeight.note).toBe('Saddle top to BB center')
 
       // The reference heel contact point at 6 o'clock is on the pedal platform.
       const heelContactReference = {
@@ -137,10 +138,11 @@ describe('fit model for the accepted presets', () => {
   })
 
   it('limits saddle height so the leg is straight but reachable at the bottom pedal', () => {
-    for (const id of ['road', 'endurance', 'gravel'] as const) {
-      const state = presetToState(getPreset(id))
+    for (const id of FIXTURE_IDS) {
+      const state = fixtureState(id)
+      const auto = getTargetSaddleHeight(state)
       const max = getMaxSaddleHeight(state)
-      expect(max).toBeGreaterThan(state.rider.inseam)
+      expect(max).toBeGreaterThan(auto)
       expect(max).toBeLessThan(FIELD_LIMITS.saddleHeight.max)
 
       state.saddleOverride = max
@@ -172,9 +174,9 @@ describe('fit model for the accepted presets', () => {
   })
 
   it('clamps saddle overrides to the reachable maximum and respects fixed fore/aft', () => {
-    const state = presetToState(getPreset('road'))
+    const state = fixtureState('road')
     const autoMax = getMaxSaddleHeight(state)
-    expect(autoMax).toBeCloseTo(853.14, 0)
+    expect(autoMax).toBeCloseTo(696.86, 1)
     expect(
       solveMaxSaddleHeight(
         { seatTubeAngle: 73.5, crankLength: 172.5, saddleForeAft: null },
@@ -188,17 +190,17 @@ describe('fit model for the accepted presets', () => {
 
     state.saddleForeAftOverride = 12
     const fixedMax = getMaxSaddleHeight(state)
-    expect(fixedMax).toBeCloseTo(854.85, 1)
-    expect(fixedMax).toBeLessThan(autoMax + 2)
+    expect(fixedMax).toBeCloseTo(699.14, 1)
+    expect(fixedMax).toBeLessThan(autoMax + 5)
 
     state.rider.inseam = 700
     expect(getMaxSaddleHeight(state)).toBeLessThan(fixedMax)
   })
 
-  it('matches road race bar drop and the upright endurance and gravel bars', () => {
-    const road = modelForPreset('road')
-    const endurance = modelForPreset('endurance')
-    const gravel = modelForPreset('gravel')
+  it('matches road fixture bar drop and the upright endurance and gravel bars', () => {
+    const road = modelForFixture('road')
+    const endurance = modelForFixture('endurance')
+    const gravel = modelForFixture('gravel')
 
     const roadDrop = metric(road, 'barDrop')
     expect(roadDrop.value).toBeCloseTo(28.9, 1)
@@ -219,9 +221,9 @@ describe('fit model for the accepted presets', () => {
   })
 
   it('defaults saddle fore/aft to KOPS with the knee over the 3 o’clock pedal spindle', () => {
-    for (const id of ['road', 'endurance', 'gravel'] as const) {
-      const state = presetToState(getPreset(id))
-      const model = modelForPreset(id)
+    for (const id of FIXTURE_IDS) {
+      const state = fixtureState(id)
+      const model = modelForFixture(id)
       const pose = model.poseAt(0)
       expect(pose.near.pedal.x).toBeCloseTo(model.bike.params.crankLength, 6)
       expect(pose.near.pedal.y).toBeCloseTo(0, 6)
@@ -237,7 +239,7 @@ describe('fit model for the accepted presets', () => {
   })
 
   it('honors a manual saddle fore/aft override', () => {
-    const state = presetToState(getPreset('road'))
+    const state = fixtureState('road')
     state.saddleForeAftOverride = 15
     const result = solveGeometry(toGeometryParams(state))
     if (!result.ok) throw new Error(result.errors.join(' '))
@@ -247,8 +249,8 @@ describe('fit model for the accepted presets', () => {
     expect(pose.near.knee.x).toBeGreaterThan(pose.near.pedal.x)
   })
 
-  it('reports the expected solved angles for the road race preset', () => {
-    const road = modelForPreset('road')
+  it('reports the expected solved angles for the road fixture', () => {
+    const road = modelForFixture('road')
     expect(metric(road, 'kneeBottom').value).toBeCloseTo(140.6, 1)
     expect(metric(road, 'hipTop').value).toBeCloseTo(62.6, 1)
     expect(metric(road, 'hipTop').status).toBe('ok')
@@ -260,7 +262,7 @@ describe('fit model for the accepted presets', () => {
 
 describe('pedaling pose through a full crank turn', () => {
   it('keeps feet on the pedals, bones at fixed lengths, and motion continuous', () => {
-    const model = modelForPreset('road')
+    const model = modelForFixture('road')
     const hip = model.upper.hip
     const { thigh, shin, ankleOffset, metatarsalAhead, ankleHeight } = model.body
     let previousNear: { x: number; y: number } | null = null
@@ -312,7 +314,7 @@ describe('pedaling pose through a full crank turn', () => {
   })
 
   it('closes the loop after 360 degrees', () => {
-    const model = modelForPreset('endurance')
+    const model = modelForFixture('endurance')
     const start = model.poseAt(0)
     const end = model.poseAt(360)
     expect(distance(start.near.knee, end.near.knee)).toBeLessThan(1e-6)
@@ -324,7 +326,7 @@ describe('pedaling pose through a full crank turn', () => {
 
 describe('unreachable contact hints', () => {
   it('flags hoods that are out of reach', () => {
-    const baseState = presetToState(getPreset('road'))
+    const baseState = fixtureState('road')
     const result = solveGeometry(toGeometryParams(baseState))
     if (!result.ok) throw new Error(result.errors.join(' '))
     const farBike = {
@@ -340,8 +342,8 @@ describe('unreachable contact hints', () => {
   })
 
   it('flags legs that cannot reach the bottom pedal', () => {
-    const baseState = presetToState(getPreset('road'))
-    const result = solveGeometry({ ...toGeometryParams(baseState), saddleHeight: 1000 })
+    const baseState = fixtureState('road')
+    const result = solveGeometry({ ...toGeometryParams(baseState), saddleHeight: 900 })
     if (!result.ok) throw new Error(result.errors.join(' '))
     const model = buildRiderModel(result.geometry, { height: 1750, inseam: 700 })
     expect(model.flags.legsUnreachableAtBottom).toBe(true)
@@ -349,7 +351,10 @@ describe('unreachable contact hints', () => {
     const knee = metric(model, 'kneeBottom')
     expect(knee.status).toBe('hint')
     expect(knee.hint).toBe('Leg cannot reach the bottom pedal')
-    expect(metric(model, 'saddleHeight').value).toBeCloseTo(1000, 6)
+    expect(metric(model, 'saddleHeight').value).toBeCloseTo(
+      Math.hypot(result.geometry.saddleTop.x, result.geometry.saddleTop.y),
+      6,
+    )
     expect(model.poseAt(270).near.reachable).toBe(false)
   })
 })

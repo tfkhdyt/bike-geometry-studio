@@ -1,13 +1,16 @@
 <script lang="ts">
+  import { onDestroy } from 'svelte'
   import BikeCanvas from './BikeCanvas.svelte'
   import Icon from './Icon.svelte'
   import PlaybackToolbar from './PlaybackToolbar.svelte'
   import {
     buildCompareSide,
+    buildSwitchFrame,
     type CompareSide,
-    type CompareSlotId,
-    type SavedSetup,
+    type CompareSideId,
+    type SwitchFrame,
   } from '../compare'
+  import type { SavedSetupRecord } from '../setups'
   import { getWheelStandard } from '../geometry'
   import type { FitMetricId } from '../fit'
   import {
@@ -21,7 +24,7 @@
   } from '../units'
 
   interface Props {
-    slots: Record<CompareSlotId, SavedSetup>
+    setups: Record<CompareSideId, SavedSetupRecord>
     units: UnitSystem
     crankAngle: number
     crankDisplay: number
@@ -33,11 +36,11 @@
     onCrankChange: (value: number) => void
     onToggleCallouts: () => void
     onBack: () => void
-    onEdit: (id: CompareSlotId) => void
+    onEdit: (id: CompareSideId) => void
   }
 
   let {
-    slots,
+    setups,
     units,
     crankAngle,
     crankDisplay,
@@ -53,6 +56,7 @@
   }: Props = $props()
 
   type RowKind = 'length' | 'angle' | 'rider'
+  type PreviewMode = 'side-by-side' | 'switch'
 
   interface CompareRow {
     key: string
@@ -63,9 +67,87 @@
     changed: boolean
   }
 
-  const sideA = $derived(buildCompareSide('A', slots.A, units))
-  const sideB = $derived(buildCompareSide('B', slots.B, units))
+  const prefersReducedMotion =
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches
+
+  const sideA = $derived(buildCompareSide('A', setups.A, units))
+  const sideB = $derived(buildCompareSide('B', setups.B, units))
   const sides = $derived([sideA, sideB] as const)
+  const switchPreviewAvailable = $derived(sideA.model !== null && sideB.model !== null)
+
+  let previewMode = $state<PreviewMode>('side-by-side')
+  let switchSideId = $state<CompareSideId>('A')
+  let switchFrame = $state.raw<SwitchFrame | null>(null)
+  let switchT = 0
+  let morphFrame: number | undefined
+
+  const activeSide = $derived(switchSideId === 'A' ? sideA : sideB)
+  const otherSide = $derived(switchSideId === 'A' ? sideB : sideA)
+
+  function frameForSide(side: CompareSide): SwitchFrame | null {
+    return side.model ? { geometry: side.model.bike, model: side.model } : null
+  }
+
+  function cancelMorph(): void {
+    if (morphFrame !== undefined) {
+      cancelAnimationFrame(morphFrame)
+      morphFrame = undefined
+    }
+  }
+
+  function easeInOutCubic(value: number): number {
+    return value < 0.5 ? 4 * value ** 3 : 1 - (-2 * value + 2) ** 3 / 2
+  }
+
+  function selectPreviewMode(mode: PreviewMode): void {
+    if (mode === previewMode) return
+    if (mode === 'switch' && !switchPreviewAvailable) return
+    cancelMorph()
+    previewMode = mode
+    if (mode === 'switch') {
+      switchSideId = 'A'
+      switchT = 0
+      switchFrame = frameForSide(sideA)
+    }
+  }
+
+  function animateMorph(fromT: number, toT: number): void {
+    cancelMorph()
+    if (prefersReducedMotion || fromT === toT) {
+      switchT = toT
+      switchFrame = frameForSide(toT === 0 ? sideA : sideB)
+      return
+    }
+
+    const duration = 600 * Math.abs(toT - fromT)
+    const started = performance.now()
+    const step = (now: number) => {
+      const progress = Math.min(1, Math.max(0, (now - started) / duration))
+      switchT = fromT + (toT - fromT) * easeInOutCubic(progress)
+      const frame = buildSwitchFrame(sideA, sideB, switchT)
+      if (frame) switchFrame = frame
+
+      if (progress < 1) {
+        morphFrame = requestAnimationFrame(step)
+      } else {
+        switchT = toT
+        switchFrame = frameForSide(toT === 0 ? sideA : sideB)
+        morphFrame = undefined
+      }
+    }
+    morphFrame = requestAnimationFrame(step)
+  }
+
+  function toggleSwitch(): void {
+    if (!switchPreviewAvailable) return
+    const nextId: CompareSideId = switchSideId === 'A' ? 'B' : 'A'
+    switchSideId = nextId
+    animateMorph(switchT, nextId === 'B' ? 1 : 0)
+  }
+
+  onDestroy(cancelMorph)
 
   function formatLengthValue(mm: number): string {
     if (units === 'imperial') return `${formatNumber(mm / MM_PER_INCH, 2)} in`
@@ -154,7 +236,8 @@
       makeRow('angle', 'seatTubeAngle', 'Seat tube angle', a.geometry.seatTubeAngle, b.geometry.seatTubeAngle),
       makeRow('length', 'headTubeLength', 'Head tube length', a.geometry.headTubeLength, b.geometry.headTubeLength),
       makeRow('angle', 'headTubeAngle', 'Head tube angle', a.geometry.headTubeAngle, b.geometry.headTubeAngle),
-      makeRow('length', 'effectiveTopTube', 'Effective top tube', a.geometry.effectiveTopTube, b.geometry.effectiveTopTube),
+      makeRow('length', 'frameStack', 'Frame stack', a.geometry.frameStack, b.geometry.frameStack),
+      makeRow('length', 'frameReach', 'Frame reach', a.geometry.frameReach, b.geometry.frameReach),
       makeRow('length', 'bbDrop', 'BB drop', a.geometry.bbDrop, b.geometry.bbDrop),
       makeRow('length', 'chainstayLength', 'Chainstay length', a.geometry.chainstayLength, b.geometry.chainstayLength),
       makeRow('length', 'wheelbase', 'Wheelbase', a.geometry.wheelbase, b.geometry.wheelbase),
@@ -183,7 +266,7 @@
         changed: wheelChanged,
       },
       makeRow('length', 'tireWidth', 'Tire width', a.tireWidth, b.tireWidth),
-      makeRow('length', 'forkLength', 'Fork length', a.forkLength, b.forkLength),
+      makeRow('length', 'headsetLowerStack', 'Headset lower stack', a.headsetLowerStack, b.headsetLowerStack),
       makeRow('length', 'hoodForward', 'Hood forward offset', a.hoodForward, b.hoodForward),
       makeRow('length', 'hoodRise', 'Hood rise', a.hoodRise, b.hoodRise),
     ]
@@ -198,10 +281,10 @@
     const bikeB = sideB.model?.bike ?? null
 
     return [
+      makeRow('length', 'forkLength', 'Fork length (axle to crown)', bikeA?.forkLength ?? null, bikeB?.forkLength ?? null, true),
       makeRow('length', 'forkOffset', 'Fork offset', bikeA?.forkOffset ?? null, bikeB?.forkOffset ?? null, true),
       makeRow('length', 'wheelRadius', 'Wheel radius', bikeA?.wheelRadius ?? null, bikeB?.wheelRadius ?? null, true),
-      makeRow('length', 'stack', 'Stack', bikeA?.stack ?? null, bikeB?.stack ?? null, true),
-      makeRow('length', 'reach', 'Reach', bikeA?.reach ?? null, bikeB?.reach ?? null, true),
+      makeRow('length', 'effectiveTopTube', 'Effective top tube', bikeA?.effectiveTopTube ?? null, bikeB?.effectiveTopTube ?? null, true),
       makeRow('length', 'barDrop', 'Bar drop', metricA('barDrop'), metricB('barDrop'), true),
       makeRow('length', 'saddleReach', 'Saddle-to-hood reach', metricA('reach'), metricB('reach'), true),
       makeRow('angle', 'kneeBottom', 'Knee at bottom', metricA('kneeBottom'), metricB('kneeBottom'), true),
@@ -217,10 +300,6 @@
     const count = rows.filter((row) => row.changed).length
     return count === 0 ? 'No changes' : `${count} changed`
   }
-
-  function sideCanvasLabel(side: CompareSide): string {
-    return `Setup ${side.id}`
-  }
 </script>
 
 {#snippet comparisonTable(title: string, rows: CompareRow[], headingId: string)}
@@ -234,8 +313,18 @@
         <thead>
           <tr>
             <th scope="col">Metric</th>
-            <th scope="col"><span class="slot-badge slot-badge-sm slot-badge-a">A</span></th>
-            <th scope="col"><span class="slot-badge slot-badge-sm slot-badge-b">B</span></th>
+            <th scope="col">
+              <span class="compare-table-side">
+                <span class="side-badge side-badge-sm">A</span>
+                <span class="compare-table-side-name">{sideA.name}</span>
+              </span>
+            </th>
+            <th scope="col">
+              <span class="compare-table-side">
+                <span class="side-badge side-badge-sm side-badge-b">B</span>
+                <span class="compare-table-side-name">{sideB.name}</span>
+              </span>
+            </th>
             <th scope="col">B - A</th>
           </tr>
         </thead>
@@ -257,14 +346,43 @@
 <section class="compare-view" aria-labelledby="compare-heading">
   <div class="compare-view-head">
     <div>
-      <p class="eyebrow">A/B comparison</p>
-      <h1 class="compare-view-title" id="compare-heading">Setup A vs Setup B</h1>
+      <p class="eyebrow">Setup comparison</p>
+      <h1 class="compare-view-title" id="compare-heading">{sideA.name} vs {sideB.name}</h1>
       <p class="compare-view-sub">
-        Both drawings share the same crank angle. Tables use {units === 'metric' ? 'metric' : 'imperial'}
-        display units; delta is B minus A.
+        {#if previewMode === 'side-by-side'}
+          Both drawings share the same crank angle. Tables use {units === 'metric' ? 'metric' : 'imperial'}
+          display units; delta is B minus A.
+        {:else}
+          Use Switch to morph between setups. Tables use {units === 'metric' ? 'metric' : 'imperial'}
+          display units; delta is B minus A.
+        {/if}
       </p>
     </div>
     <div class="compare-view-actions">
+      <div class="preview-mode-toggle" role="group" aria-label="Preview mode">
+        <button
+          type="button"
+          class:active={previewMode === 'side-by-side'}
+          aria-pressed={previewMode === 'side-by-side'}
+          onclick={() => selectPreviewMode('side-by-side')}
+        >
+          <Icon name="compare" size={15} />
+          <span>Side by side</span>
+        </button>
+        <button
+          type="button"
+          class:active={previewMode === 'switch'}
+          aria-pressed={previewMode === 'switch'}
+          disabled={!switchPreviewAvailable}
+          title={switchPreviewAvailable
+            ? 'Switch between setup drawings with animation'
+            : 'Both setups must be drawable to use Switch preview'}
+          onclick={() => selectPreviewMode('switch')}
+        >
+          <Icon name="switch" size={15} />
+          <span>Switch preview</span>
+        </button>
+      </div>
       <button
         type="button"
         class="toggle-btn"
@@ -282,53 +400,118 @@
     </div>
   </div>
 
-  <div class="compare-drawings">
-    {#each sides as side (side.id)}
-      <article class="compare-side" aria-labelledby={`compare-${side.id}-title`}>
-        <header class="compare-side-head">
-          <span class={`slot-badge slot-badge-${side.id.toLowerCase()}`}>{side.id}</span>
-          <div class="compare-side-title">
-            <h2 id={`compare-${side.id}-title`}>{side.title}</h2>
-            <p>{side.summary}</p>
+  {#if !switchPreviewAvailable}
+    <p class="compare-mode-note" role="status">
+      Switch preview needs two drawable setups. Side by side stays available.
+    </p>
+  {/if}
+
+  {#if previewMode === 'side-by-side'}
+    <div class="compare-drawings">
+      {#each sides as side (side.id)}
+        <article class="compare-side" aria-labelledby={`compare-${side.id}-title`}>
+          <header class="compare-side-head">
+            <span class={`side-badge side-badge-${side.id.toLowerCase()}`}>{side.id}</span>
+            <div class="compare-side-title">
+              <h2 id={`compare-${side.id}-title`}>{side.name}</h2>
+              <p>{side.summary}</p>
+            </div>
+            <button
+              type="button"
+              class="side-btn"
+              aria-label={`Edit setup ${side.id}`}
+              onclick={() => onEdit(side.id)}
+            >
+              Edit {side.id}
+            </button>
+          </header>
+          <div class="canvas-area compare-canvas">
+            <div class="sheet-marks" aria-hidden="true">
+              <span>{side.id} / side elevation</span>
+              <span>{units === 'metric' ? 'Units / mm' : 'Units / in'}</span>
+            </div>
+            {#if side.model}
+              <BikeCanvas
+                geometry={side.model.bike}
+                model={side.model}
+                {crankAngle}
+                {showCallouts}
+                {units}
+                anchorGround
+              />
+            {:else}
+              <div class="canvas-error" role="alert">
+                <div class="error-icon"><Icon name="warning" size={24} /></div>
+                <div class="error-copy">
+                  <h2>{side.name} cannot be drawn</h2>
+                  {#each side.errors as message, index (index)}
+                    <p>{message}</p>
+                  {/each}
+                  <p class="error-hint">Edit this setup and save it again once the inputs are valid.</p>
+                </div>
+              </div>
+            {/if}
           </div>
+        </article>
+      {/each}
+    </div>
+  {:else}
+    <article class="compare-side compare-switch-side" aria-labelledby="compare-switch-title">
+      <header class="compare-side-head">
+        <span class={`side-badge side-badge-${activeSide.id.toLowerCase()}`}>{activeSide.id}</span>
+        <div class="compare-side-title">
+          <h2 id="compare-switch-title">{activeSide.name}</h2>
+          <p>{activeSide.summary}</p>
+        </div>
+        <div class="compare-switch-actions">
           <button
             type="button"
-            class="slot-btn"
-            aria-label={`Edit setup ${side.id}`}
-            onclick={() => onEdit(side.id)}
+            class="switch-btn"
+            aria-label={`Switch to setup ${otherSide.id}: ${otherSide.name}`}
+            onclick={toggleSwitch}
           >
-            Edit {side.id}
+            <Icon name="switch" size={15} />
+            <span>Switch to {otherSide.id}</span>
           </button>
-        </header>
-        <div class="canvas-area compare-canvas">
-          <div class="sheet-marks" aria-hidden="true">
-            <span>Setup {side.id} / side elevation</span>
-            <span>{units === 'metric' ? 'Units / mm' : 'Units / in'}</span>
-          </div>
-          {#if side.model}
-            <BikeCanvas
-              geometry={side.model.bike}
-              model={side.model}
-              {crankAngle}
-              {showCallouts}
-              {units}
-            />
-          {:else}
-            <div class="canvas-error" role="alert">
-              <div class="error-icon"><Icon name="warning" size={24} /></div>
-              <div class="error-copy">
-                <h2>{sideCanvasLabel(side)} cannot be drawn</h2>
-                {#each side.errors as message, index (index)}
-                  <p>{message}</p>
-                {/each}
-                <p class="error-hint">Edit this setup and save it again once the inputs are valid.</p>
-              </div>
-            </div>
-          {/if}
+          <button
+            type="button"
+            class="side-btn"
+            aria-label={`Edit setup ${activeSide.id}`}
+            onclick={() => onEdit(activeSide.id)}
+          >
+            Edit setup
+          </button>
         </div>
-      </article>
-    {/each}
-  </div>
+      </header>
+      <div class="canvas-area compare-canvas">
+        <div class="sheet-marks" aria-hidden="true">
+          <span>{activeSide.id} / {activeSide.name} / side elevation</span>
+          <span>{units === 'metric' ? 'Units / mm' : 'Units / in'}</span>
+        </div>
+        {#if switchFrame}
+          <BikeCanvas
+            geometry={switchFrame.geometry}
+            model={switchFrame.model}
+            {crankAngle}
+            {showCallouts}
+            {units}
+            anchorGround
+          />
+        {:else}
+          <div class="canvas-error" role="alert">
+            <div class="error-icon"><Icon name="warning" size={24} /></div>
+            <div class="error-copy">
+              <h2>{activeSide.name} cannot be drawn</h2>
+              {#each activeSide.errors as message, index (index)}
+                <p>{message}</p>
+              {/each}
+              <p class="error-hint">Switch back to Side by side to inspect each setup.</p>
+            </div>
+          </div>
+        {/if}
+      </div>
+    </article>
+  {/if}
 
   <div class="compare-playback">
     <PlaybackToolbar
