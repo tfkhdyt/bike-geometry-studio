@@ -155,6 +155,12 @@ export function decodeSetupFromSearch(search: string): SetupState {
   if (height !== null) state.rider.height = height
   const inseam = parseLimitedNumber(params, 'inseam', FIELD_LIMITS.riderInseam)
   if (inseam !== null) state.rider.inseam = inseam
+  // Invalid combinations fall back to the default rider before saddle-height
+  // validation uses the rider's leg reach.
+  if (getRiderError(state.rider) !== null) {
+    const defaults = createDefaultState()
+    state.rider = { ...defaults.rider }
+  }
 
   const wheel = params.get('wheel')
   if (isWheelStandardId(wheel)) state.advanced.wheelStandard = wheel
@@ -181,13 +187,6 @@ export function decodeSetupFromSearch(search: string): SetupState {
 
   if (params.get('units') === 'imperial') {
     state.units = 'imperial'
-  }
-
-  // Invalid combinations fall back to the default rider so the page always loads
-  // in a state the input fields can represent.
-  if (getRiderError(state.rider) !== null) {
-    const defaults = createDefaultState()
-    state.rider = { ...defaults.rider }
   }
 
   return state

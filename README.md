@@ -5,17 +5,19 @@ A client-side Svelte app that draws bike frame geometry against a rider, guesses
 ## Run it
 
 ```bash
-npm install
-npm run dev
+pnpm install
+pnpm dev
 ```
+
+Requires Node 22.12 or later.
 
 Other scripts:
 
 ```bash
-npm test        # Vitest unit tests
-npm run check   # svelte-check and TypeScript for Vite config
-npm run build   # static output in dist/
-npm run preview # preview the production build
+pnpm test        # Vitest unit and component tests
+pnpm run check   # svelte-check and TypeScript for Vite config
+pnpm run build   # static output in dist/
+pnpm run preview # preview the production build
 ```
 
 The production build uses relative asset paths, so `dist/` works from any static host path.
@@ -49,7 +51,7 @@ The production build uses relative asset paths, so `dist/` works from any static
 
 All coordinates use the bottom bracket (BB) centre as the origin, with x forward and y up.
 
-- **BB offset** is treated as **BB drop**: the vertical distance from the wheel axle line down to the BB centre.
+- **BB drop** (also called **BB offset**): the vertical distance from the wheel axle line down to the BB centre.
 - **Wheel radius** = bead seat diameter / 2 + tire width. Example: 700c with a 28 mm tire = 622 / 2 + 28 = 339 mm.
 - **Wheel standards**: 700c / 29 in (622 mm), 650b / 27.5 in (584 mm), and 26 in (559 mm).
 - **Head tube angle** and **seat tube angle** are measured from horizontal.
@@ -192,7 +194,7 @@ There are no predefined named setups. A fresh load with no URL parameters starts
 | Rider | Height 175 cm, inseam 81 cm |
 | Assumptions | 700c, tire 28 mm, headset lower stack 0 mm, hood 70 mm forward, 10 mm rise |
 
-Reset restores these baseline values, clears the active saved setup name, and keeps the saved setup library.
+Reset restores these baseline values, keeps the active display units, clears the active saved setup name, and keeps the saved setup library.
 
 ## Setups and comparison
 
@@ -202,7 +204,7 @@ The Setups bar above the workspace manages the current setup and the saved setup
 - **Update setup:** Overwrites the active saved setup with the current values while keeping its id and name. It is enabled only when an active saved setup exists, the current setup has unsaved changes, and geometry is valid. Saving changes back to a loaded setup requires this explicit action.
 - **Save as new setup:** Opens an inline dialog with an autofocus name field. Enter saves and Escape cancels. Names trim whitespace, stay non-empty, are unique ignoring case, and allow up to 60 characters. Save is disabled while the current setup has a geometry error. A successful save creates a new setup entry, makes it active, and clears the unsaved badge. Editing a loaded setup never updates it silently.
 - **Saved setup dropdown:** Lists saved setups alphabetically ignoring case. Selecting an entry only picks it; it does not change the editor. **Load** applies the picked setup to the editor, **Rename** edits its name with the same validation, and **Delete** removes it. When the current setup is unnamed with no picked entry, the dropdown shows a placeholder.
-- **Confirmations:** Load asks for confirmation only when the active saved setup has unsaved edits. Delete always asks for confirmation. Reset stays immediate. Rename and Save validate inline.
+- **Confirmations:** Load asks for confirmation when the active saved setup has unsaved edits or when the current unnamed setup differs from the baseline. Delete always asks for confirmation. Reset stays immediate. Rename and Save validate inline.
 - **Deleting the active setup:** Removes the saved entry, clears the active identity, and leaves the current editor values as an unnamed current setup.
 - **Storage:** Saved setups persist through `localStorage` under `bike-geometry-studio.setups.v2`. Each saved setup stores all 13 frame and cockpit inputs, the 2 rider inputs, advanced assumptions, and saddle height and fore/aft overrides. The active unit system is not stored with a saved setup; loading and comparing use the current display units.
 - **Migration:** On first load without the new key, `setups.v1` and legacy `compare.v1` data migrate once. Old effective top tube and fork length values become frame stack and frame reach. Legacy compare slots A and B become saved setups named "Setup A" and "Setup B". Old keys are removed after migration.
@@ -222,6 +224,8 @@ The Setups bar above the workspace manages the current setup and the saved setup
 ## Project layout
 
 ```text
+docs/
+  adr/                           Architecture decision records
 src/
   App.svelte                     Page layout, state, controls, URL and storage sync
   app.css                        Design tokens, layout, SVG styles, responsive rules

@@ -169,20 +169,6 @@
     return `${rounded > 0 ? '+' : '-'}${formatNumber(Math.abs(rounded), decimals)}`
   }
 
-  function deltaLength(mm: number): string {
-    if (units === 'imperial') return `${signedNumber(mm / MM_PER_INCH, 2)} in`
-    return `${signedNumber(mm, 1)} mm`
-  }
-
-  function deltaAngle(deg: number): string {
-    return `${signedNumber(deg, 1)}°`
-  }
-
-  function deltaRider(mm: number): string {
-    if (units === 'imperial') return `${signedNumber(mm / MM_PER_INCH, 1)} in`
-    return `${signedNumber(mm / MM_PER_CM, 1)} cm`
-  }
-
   function makeRow(
     kind: RowKind,
     key: string,
@@ -195,10 +181,11 @@
       return { key, label, a: 'n/a', b: 'n/a', delta: 'n/a', changed: false }
     }
 
-    const changed = Math.abs(b - a) > 1e-6
     let aText: string
     let bText: string
-    let deltaText: string
+    let deltaDecimals: number
+    let deltaSuffix: string
+    let factor: number
 
     if (kind === 'length') {
       const format = outcome
@@ -206,24 +193,41 @@
         : formatLengthValue
       aText = format(a)
       bText = format(b)
-      deltaText = deltaLength(b - a)
+      if (outcome) {
+        deltaDecimals = units === 'imperial' ? 2 : 0
+        deltaSuffix = units === 'imperial' ? ' in' : ' mm'
+        factor = units === 'imperial' ? MM_PER_INCH : 1
+      } else {
+        deltaDecimals = units === 'imperial' ? 2 : 1
+        deltaSuffix = units === 'imperial' ? ' in' : ' mm'
+        factor = units === 'imperial' ? MM_PER_INCH : 1
+      }
     } else if (kind === 'angle') {
       const format = outcome ? formatFitAngle : formatAngleValue
       aText = format(a)
       bText = format(b)
-      deltaText = deltaAngle(b - a)
+      deltaDecimals = 1
+      deltaSuffix = '°'
+      factor = 1
     } else {
       aText = formatRiderValue(a)
       bText = formatRiderValue(b)
-      deltaText = deltaRider(b - a)
+      deltaDecimals = 1
+      deltaSuffix = units === 'imperial' ? ' in' : ' cm'
+      factor = units === 'imperial' ? MM_PER_INCH : MM_PER_CM
     }
+
+    const aDisplay = roundTo(a / factor, deltaDecimals)
+    const bDisplay = roundTo(b / factor, deltaDecimals)
+    const deltaDisplay = roundTo(bDisplay - aDisplay, deltaDecimals)
+    const changed = aDisplay !== bDisplay
 
     return {
       key,
       label,
       a: aText,
       b: bText,
-      delta: changed ? deltaText : 'same',
+      delta: changed ? `${signedNumber(deltaDisplay, deltaDecimals)}${deltaSuffix}` : 'same',
       changed,
     }
   }

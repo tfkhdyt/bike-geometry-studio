@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   createDefaultState,
+  hasModifiedSetupValues,
   isDefaultSetup,
   type SetupState,
 } from './setup'
@@ -74,6 +75,15 @@ describe('setup state', () => {
     const differentWheel = createDefaultState()
     differentWheel.advanced.wheelStandard = '650b'
     expect(isDefaultSetup(differentWheel)).toBe(false)
+  })
+
+  it('treats display units as a preference, not a setup value change', () => {
+    expect(hasModifiedSetupValues(stateWith({ units: 'imperial' }))).toBe(false)
+    expect(hasModifiedSetupValues(stateWith({ saddleOverride: 810 }))).toBe(true)
+
+    const custom = createDefaultState()
+    custom.geometry.stemLength = 110
+    expect(hasModifiedSetupValues(custom)).toBe(true)
   })
 })
 
@@ -211,6 +221,14 @@ describe('URL state', () => {
 
   it('ignores a saddle override above the leg-straight limit', () => {
     const decoded = decodeSetupFromSearch('?saddleHeight=1000')
+    expect(decoded.saddleOverride).toBeNull()
+  })
+
+  it('checks the saddle cap after an invalid rider field falls back', () => {
+    const decoded = decodeSetupFromSearch(
+      '?height=2500&inseam=810&saddleHeight=1000',
+    )
+    expect(decoded.rider).toEqual({ height: 1750, inseam: 810 })
     expect(decoded.saddleOverride).toBeNull()
   })
 

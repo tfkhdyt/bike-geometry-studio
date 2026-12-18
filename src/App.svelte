@@ -21,6 +21,7 @@
     getMaxSaddleHeight,
     getRiderError,
     getTargetSaddleHeight,
+    hasModifiedSetupValues,
     toGeometryParams,
     type SetupState,
   } from './lib/setup'
@@ -290,9 +291,58 @@
     if (copyTimer) clearTimeout(copyTimer)
   })
 
-  function autofocus(node: HTMLInputElement) {
-    node.focus()
-    node.select()
+  const FOCUSABLE_SELECTOR = [
+    'button:not([disabled])',
+    'input:not([disabled])',
+    'select:not([disabled])',
+    'textarea:not([disabled])',
+    'a[href]',
+    '[tabindex]:not([tabindex="-1"])',
+  ].join(',')
+
+  function modalDialog(node: HTMLElement) {
+    const previousFocus =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null
+
+    function focusableElements(): HTMLElement[] {
+      return Array.from(node.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(
+        (element) => !element.hasAttribute('hidden') && element.getAttribute('aria-hidden') !== 'true',
+      )
+    }
+
+    const initialFocus =
+      node.querySelector<HTMLElement>('[data-autofocus="true"]') ?? focusableElements()[0] ?? null
+    initialFocus?.focus()
+    if (initialFocus instanceof HTMLInputElement && initialFocus.dataset.select === 'true') {
+      initialFocus.select()
+    }
+
+    function handleKeydown(event: KeyboardEvent): void {
+      if (event.key !== 'Tab') return
+      const items = focusableElements()
+      if (items.length === 0) {
+        event.preventDefault()
+        return
+      }
+      const first = items[0]
+      const last = items[items.length - 1]
+      const active = document.activeElement
+      if (event.shiftKey && (active === first || !node.contains(active))) {
+        event.preventDefault()
+        last.focus()
+      } else if (!event.shiftKey && (active === last || !node.contains(active))) {
+        event.preventDefault()
+        first.focus()
+      }
+    }
+
+    node.addEventListener('keydown', handleKeydown)
+    return {
+      destroy() {
+        node.removeEventListener('keydown', handleKeydown)
+        if (previousFocus && document.contains(previousFocus)) previousFocus.focus()
+      },
+    }
   }
 
   function setGeometry<K extends keyof FrameGeometry>(field: K, value: number): void {
@@ -336,7 +386,7 @@
 
   function resetAll(): void {
     activeCompare = null
-    setup = createDefaultState()
+    setup = createDefaultState(setup.units)
     activeSavedId = null
     selectedSavedId = null
     closeDialog()
@@ -401,7 +451,8 @@
   function requestLoadSelected(): void {
     const record = selectedSaved
     if (!record) return
-    if (hasUnsavedChanges) {
+    const hasModifiedUnnamedSetup = activeSaved === null && hasModifiedSetupValues(setup)
+    if (hasUnsavedChanges || hasModifiedUnnamedSetup) {
       dialogMode = 'load'
       dialogTargetId = record.id
       nameError = null
@@ -774,57 +825,85 @@
       </div>
 
       {#if dialogMode === 'save' || dialogMode === 'rename'}
-        <form
+        <div
           class="setups-dialog"
+          role="dialog"
+          aria-modal="true"
           aria-labelledby="setup-dialog-title"
-          onsubmit={submitNameDialog}
+          use:modalDialog
+        >
+          <form class="dialog-form" onsubmit={submitNameDialog}>
+            <div class="dialog-head">
+              <h2 id="setup-dialog-title">
+                {dialogMode === 'save' ? 'Save as new setup' : 'Rename setup'}
+              </h2>
+              <p class="dialog-copy">
+                {dialogMode === 'save'
+                  ? 'Save the current geometry, assumptions, and rider as a new setup.'
+                  : 'Change the name of the picked saved setup.'}
+              </p>
+            </div>
+            <label class="dialog-label" for="setup-name-input">Setup name</label>
+            <input
+              id="setup-name-input"
+              class="text-input"
+              type="text"
+              maxlength={MAX_SETUP_NAME_LENGTH}
+              placeholder="e.g., Road fit"
+              bind:value={nameDraft}
+              data-autofocus="true"
+              data-select="true"
+              oninput={() => (nameError = null)}
+              aria-invalid={nameError ? 'true' : undefined}
+              aria-describedby={nameError ? 'setup-name-error' : undefined}
+            />
+            {#if nameError}
+              <p class="dialog-error" id="setup-name-error" role="alert">{nameError}</p>
+            {/if}
+            <div class="dialog-actions">
+              <button type="submit" class="setup-action-btn setup-action-primary">Save</button>
+              <button type="button" class="setup-action-btn" onclick={closeDialog}>Cancel</button>
+            </div>
+          </form>
+        </div>
+      {:else if dialogMode === 'load'}
+        <div
+          class="setups-dialog"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="load-dialog-title"
+          use:modalDialog
         >
           <div class="dialog-head">
-            <h2 id="setup-dialog-title">
-              {dialogMode === 'save' ? 'Save as new setup' : 'Rename setup'}
-            </h2>
+            <h2 id="load-dialog-title">Load {dialogTarget?.name ?? 'setup'}?</h2>
             <p class="dialog-copy">
-              {dialogMode === 'save'
-                ? 'Save the current geometry, assumptions, and rider as a new setup.'
-                : 'Change the name of the picked saved setup.'}
+              {#if hasUnsavedChanges}
+                Unsaved changes to {setupTitle} will be lost.
+              {:else}
+                The current custom values are not saved and will be lost.
+              {/if}
             </p>
           </div>
-          <label class="dialog-label" for="setup-name-input">Setup name</label>
-          <input
-            id="setup-name-input"
-            class="text-input"
-            type="text"
-            maxlength={MAX_SETUP_NAME_LENGTH}
-            placeholder="e.g., Road fit"
-            bind:value={nameDraft}
-            oninput={() => (nameError = null)}
-            use:autofocus
-            aria-invalid={nameError ? 'true' : undefined}
-            aria-describedby={nameError ? 'setup-name-error' : undefined}
-          />
-          {#if nameError}
-            <p class="dialog-error" id="setup-name-error" role="alert">{nameError}</p>
-          {/if}
           <div class="dialog-actions">
-            <button type="submit" class="setup-action-btn setup-action-primary">Save</button>
-            <button type="button" class="setup-action-btn" onclick={closeDialog}>Cancel</button>
-          </div>
-        </form>
-      {:else if dialogMode === 'load'}
-        <div class="setups-dialog" role="dialog" aria-labelledby="load-dialog-title">
-          <div class="dialog-head">
-            <h2 id="load-dialog-title">Load {dialogTarget?.name ?? 'setup'}?</h2>
-            <p class="dialog-copy">Unsaved changes to {setupTitle} will be lost.</p>
-          </div>
-          <div class="dialog-actions">
-            <button type="button" class="setup-action-btn setup-action-primary" onclick={confirmLoad}>
+            <button
+              type="button"
+              class="setup-action-btn setup-action-primary"
+              data-autofocus="true"
+              onclick={confirmLoad}
+            >
               Load
             </button>
             <button type="button" class="setup-action-btn" onclick={closeDialog}>Cancel</button>
           </div>
         </div>
       {:else if dialogMode === 'delete'}
-        <div class="setups-dialog" role="dialog" aria-labelledby="delete-dialog-title">
+        <div
+          class="setups-dialog"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="delete-dialog-title"
+          use:modalDialog
+        >
           <div class="dialog-head">
             <h2 id="delete-dialog-title">Delete {dialogTarget?.name ?? 'setup'}?</h2>
             <p class="dialog-copy">
@@ -839,58 +918,69 @@
             >
               Delete
             </button>
-            <button type="button" class="setup-action-btn" onclick={closeDialog}>Cancel</button>
+            <button
+              type="button"
+              class="setup-action-btn"
+              data-autofocus="true"
+              onclick={closeDialog}
+            >
+              Cancel
+            </button>
           </div>
         </div>
       {/if}
 
       {#if compareChooserOpen}
-        <form
+        <div
           class="setups-dialog compare-chooser"
+          role="dialog"
+          aria-modal="true"
           aria-labelledby="compare-chooser-title"
-          onsubmit={submitCompareChooser}
+          use:modalDialog
         >
-          <div class="dialog-head">
-            <h2 id="compare-chooser-title">Compare setups</h2>
-            <p class="dialog-copy">Choose two different saved setups to compare side by side.</p>
-          </div>
-          <div class="compare-chooser-fields">
-            <label class="compare-pick">
-              <span class="compare-pick-label">
-                <span class="side-badge side-badge-sm">A</span>
-                Setup A
-              </span>
-              <select class="select-input setup-select" bind:value={comparePickA}>
-                {#each sortedSavedSetups as record (record.id)}
-                  <option value={record.id}>{record.name}</option>
-                {/each}
-              </select>
-            </label>
-            <label class="compare-pick">
-              <span class="compare-pick-label">
-                <span class="side-badge side-badge-sm side-badge-b">B</span>
-                Setup B
-              </span>
-              <select class="select-input setup-select" bind:value={comparePickB}>
-                {#each sortedSavedSetups as record (record.id)}
-                  <option value={record.id}>{record.name}</option>
-                {/each}
-              </select>
-            </label>
-          </div>
-          {#if !comparePicksValid}
-            <p class="dialog-hint">Choose two different saved setups.</p>
-          {/if}
-          <div class="dialog-actions">
-            <button type="submit" class="compare-go" disabled={!comparePicksValid}>
-              <Icon name="compare" size={17} />
-              <span>Compare</span>
-            </button>
-            <button type="button" class="setup-action-btn" onclick={closeCompareChooser}>
-              Cancel
-            </button>
-          </div>
-        </form>
+          <form class="dialog-form" onsubmit={submitCompareChooser}>
+            <div class="dialog-head">
+              <h2 id="compare-chooser-title">Compare setups</h2>
+              <p class="dialog-copy">Choose two different saved setups to compare side by side.</p>
+            </div>
+            <div class="compare-chooser-fields">
+              <label class="compare-pick">
+                <span class="compare-pick-label">
+                  <span class="side-badge side-badge-sm">A</span>
+                  Setup A
+                </span>
+                <select class="select-input setup-select" bind:value={comparePickA}>
+                  {#each sortedSavedSetups as record (record.id)}
+                    <option value={record.id}>{record.name}</option>
+                  {/each}
+                </select>
+              </label>
+              <label class="compare-pick">
+                <span class="compare-pick-label">
+                  <span class="side-badge side-badge-sm side-badge-b">B</span>
+                  Setup B
+                </span>
+                <select class="select-input setup-select" bind:value={comparePickB}>
+                  {#each sortedSavedSetups as record (record.id)}
+                    <option value={record.id}>{record.name}</option>
+                  {/each}
+                </select>
+              </label>
+            </div>
+            {#if !comparePicksValid}
+              <p class="dialog-hint">Choose two different saved setups.</p>
+            {/if}
+            <div class="dialog-actions">
+              <button type="submit" class="compare-go" disabled={!comparePicksValid}>
+                <Icon name="compare" size={17} />
+                <span>Compare</span>
+              </button>
+              <button type="button" class="setup-action-btn" onclick={closeCompareChooser}>
+                Cancel
+              </button>
+            </div>
+          </form>
+        </div>
       {/if}
     </section>
 
@@ -956,7 +1046,7 @@
           />
           <InputField
             id="bb-drop"
-            label="BB drop (BB offset)"
+            label="BB drop"
             value={setup.geometry.bbDrop}
             {...FIELD_LIMITS.bbDrop}
             kind="bike"

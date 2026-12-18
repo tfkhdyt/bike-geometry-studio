@@ -400,6 +400,10 @@ a {
   box-shadow: 0 12px 24px -22px rgba(31, 30, 26, 0.5);
 }
 
+.dialog-form {
+  display: contents;
+}
+
 .dialog-head h2 {
   margin: 0;
   font-size: 15px;

@@ -149,15 +149,18 @@ export function riderMatches(a: RiderInputs, b: Readonly<RiderInputs>): boolean 
   return approxEqual(a.height, b.height) && approxEqual(a.inseam, b.inseam)
 }
 
-export function isDefaultSetup(state: SetupState): boolean {
+export function hasModifiedSetupValues(state: SetupState): boolean {
   return (
-    state.units === 'metric' &&
-    state.saddleOverride === null &&
-    state.saddleForeAftOverride === null &&
-    geometryMatches(state.geometry, BASELINE_GEOMETRY) &&
-    advancedMatches(state.advanced, BASELINE_ADVANCED) &&
-    riderMatches(state.rider, BASELINE_RIDER)
+    state.saddleOverride !== null ||
+    state.saddleForeAftOverride !== null ||
+    !geometryMatches(state.geometry, BASELINE_GEOMETRY) ||
+    !advancedMatches(state.advanced, BASELINE_ADVANCED) ||
+    !riderMatches(state.rider, BASELINE_RIDER)
   )
+}
+
+export function isDefaultSetup(state: SetupState): boolean {
+  return state.units === 'metric' && !hasModifiedSetupValues(state)
 }
 
 export function getRiderError(rider: RiderInputs): string | null {
