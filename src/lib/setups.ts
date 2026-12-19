@@ -7,11 +7,18 @@ import {
   type AdvancedAssumptions,
   type FrameGeometry,
 } from './geometry'
-import { getRiderError, getTargetSaddleHeight, type SetupState } from './setup'
-import { clamp, formatFitLength, formatRiderHeight, type UnitSystem } from './units'
+import {
+  BASELINE_RIDER,
+  cloneRider,
+  getTargetSaddleHeight,
+  isValidRider,
+  type SetupState,
+} from './setup'
+import { clamp, formatFitLength, type UnitSystem } from './units'
 import type { RiderInputs } from './fit'
 
-export const SETUPS_STORAGE_KEY = 'bike-geometry-studio.setups.v2'
+export const SETUPS_STORAGE_KEY = 'bike-geometry-studio.setups.v3'
+export const LEGACY_SETUPS_V2_STORAGE_KEY = 'bike-geometry-studio.setups.v2'
 export const LEGACY_SETUPS_STORAGE_KEY = 'bike-geometry-studio.setups.v1'
 export const LEGACY_COMPARE_STORAGE_KEY = 'bike-geometry-studio.compare.v1'
 export const EDITOR_STATE_STORAGE_KEY = 'bike-geometry-studio.editor.v1'
@@ -20,7 +27,6 @@ export const MAX_SETUP_NAME_LENGTH = 60
 export interface SavedSetup {
   geometry: FrameGeometry
   advanced: AdvancedAssumptions
-  rider: RiderInputs
   saddleOverride: number | null
   saddleForeAftOverride: number | null
 }
@@ -140,7 +146,6 @@ export function cloneSavedSetup(saved: SavedSetup): SavedSetup {
   return {
     geometry: { ...saved.geometry },
     advanced: { ...saved.advanced },
-    rider: { ...saved.rider },
     saddleOverride: saved.saddleOverride,
     saddleForeAftOverride: saved.saddleForeAftOverride,
   }
@@ -150,7 +155,6 @@ export function toSavedSetup(state: SetupState): SavedSetup {
   return {
     geometry: { ...state.geometry },
     advanced: { ...state.advanced },
-    rider: { ...state.rider },
     saddleOverride: state.saddleOverride,
     saddleForeAftOverride: state.saddleForeAftOverride,
   }
@@ -160,7 +164,6 @@ export function savedSetupToState(saved: SavedSetup, units: UnitSystem = 'metric
   return {
     geometry: { ...saved.geometry },
     advanced: { ...saved.advanced },
-    rider: { ...saved.rider },
     saddleOverride: saved.saddleOverride,
     saddleForeAftOverride: saved.saddleForeAftOverride ?? null,
     units,
@@ -195,8 +198,7 @@ export function parseSavedSetup(raw: unknown): SavedSetup | null {
   if (!isRecord(raw)) return null
   const geometryRaw = raw.geometry
   const advancedRaw = raw.advanced
-  const riderRaw = raw.rider
-  if (!isRecord(geometryRaw) || !isRecord(advancedRaw) || !isRecord(riderRaw)) {
+  if (!isRecord(geometryRaw) || !isRecord(advancedRaw)) {
     return null
   }
 
@@ -266,14 +268,6 @@ export function parseSavedSetup(raw: unknown): SavedSetup | null {
     geometry = parsedGeometry
   }
 
-  const height = riderRaw.height
-  const inseam = riderRaw.inseam
-  if (!inLimit(height, FIELD_LIMITS.riderHeight) || !inLimit(inseam, FIELD_LIMITS.riderInseam)) {
-    return null
-  }
-  const rider: RiderInputs = { height, inseam }
-  if (getRiderError(rider) !== null) return null
-
   const saddleRaw = raw.saddleOverride
   let saddleOverride: number | null = null
   if (saddleRaw !== null && saddleRaw !== undefined) {
@@ -288,7 +282,7 @@ export function parseSavedSetup(raw: unknown): SavedSetup | null {
     saddleForeAftOverride = saddleForeAftRaw
   }
 
-  return { geometry, advanced, rider, saddleOverride, saddleForeAftOverride }
+  return { geometry, advanced, saddleOverride, saddleForeAftOverride }
 }
 
 function approxEqual(a: number, b: number, tolerance = 0.01): boolean {
@@ -309,10 +303,7 @@ export function savedSetupMatchesState(saved: SavedSetup, state: SetupState): bo
   for (const key of ADVANCED_NUMERIC_KEYS) {
     if (!approxEqual(saved.advanced[key], state.advanced[key])) return false
   }
-  return (
-    approxEqual(saved.rider.height, state.rider.height) &&
-    approxEqual(saved.rider.inseam, state.rider.inseam)
-  )
+  return true
 }
 
 export function normalizeSetupName(name: string): string {
@@ -372,7 +363,7 @@ export function createSetupId(existingIds: Iterable<string> = []): string {
 export function serializeSetups(records: readonly SavedSetupRecord[]): string | null {
   if (records.length === 0) return null
   return JSON.stringify({
-    v: 2,
+    v: 3,
     setups: records.map((record) => ({
       id: record.id,
       name: record.name,
@@ -381,15 +372,37 @@ export function serializeSetups(records: readonly SavedSetupRecord[]): string | 
   })
 }
 
-export function parseSetups(
+export interface ParsedSetupsMigration {
+  records: SavedSetupRecord[]
+  legacyRiders: Map<string, RiderInputs>
+}
+
+function emptySetupsMigration(): ParsedSetupsMigration {
+  return { records: [], legacyRiders: new Map<string, RiderInputs>() }
+}
+
+function extractLegacyRider(rawSetup: unknown): RiderInputs | null {
+  if (!isRecord(rawSetup)) return null
+  const riderRaw = rawSetup.rider
+  if (!isRecord(riderRaw)) return null
+  const height = riderRaw.height
+  const inseam = riderRaw.inseam
+  if (typeof height !== 'number' || typeof inseam !== 'number') return null
+  const rider: RiderInputs = { height, inseam }
+  return isValidRider(rider) ? rider : null
+}
+
+export function parseSetupsMigration(
   raw: string | null,
-  version: 1 | 2 = 2,
-): SavedSetupRecord[] {
-  if (!raw) return []
+  version: 1 | 2 | 3 = 3,
+): ParsedSetupsMigration {
+  if (!raw) return emptySetupsMigration()
   try {
     const parsed: unknown = JSON.parse(raw)
-    if (!isRecord(parsed) || parsed.v !== version || !Array.isArray(parsed.setups)) return []
-    const records: SavedSetupRecord[] = []
+    if (!isRecord(parsed) || parsed.v !== version || !Array.isArray(parsed.setups)) {
+      return emptySetupsMigration()
+    }
+    const result = emptySetupsMigration()
     const seenIds = new Set<string>()
     const seenNames = new Set<string>()
     for (const item of parsed.setups) {
@@ -406,33 +419,62 @@ export function parseSetups(
       if (!setup) continue
       seenIds.add(id)
       seenNames.add(nameKey)
-      records.push({ id, name, setup })
+      result.records.push({ id, name, setup })
+      const legacyRider = extractLegacyRider(item.setup)
+      if (legacyRider) result.legacyRiders.set(id, legacyRider)
     }
-    return records
+    return result
   } catch {
-    return []
+    return emptySetupsMigration()
+  }
+}
+
+export function parseSetups(
+  raw: string | null,
+  version: 1 | 2 | 3 = 3,
+): SavedSetupRecord[] {
+  return parseSetupsMigration(raw, version).records
+}
+
+export function migrateLegacyCompareSlotsData(raw: string | null): ParsedSetupsMigration {
+  if (!raw) return emptySetupsMigration()
+  try {
+    const parsed: unknown = JSON.parse(raw)
+    if (!isRecord(parsed) || parsed.v !== 1) return emptySetupsMigration()
+    const result = emptySetupsMigration()
+    for (const side of ['A', 'B'] as const) {
+      const rawSetup = parsed[side]
+      const setup = parseSavedSetup(rawSetup)
+      if (!setup) continue
+      const id = createSetupId(result.records.map((record) => record.id))
+      result.records.push({ id, name: `Setup ${side}`, setup })
+      const legacyRider = extractLegacyRider(rawSetup)
+      if (legacyRider) result.legacyRiders.set(id, legacyRider)
+    }
+    return result
+  } catch {
+    return emptySetupsMigration()
   }
 }
 
 export function migrateLegacyCompareSlots(raw: string | null): SavedSetupRecord[] {
-  if (!raw) return []
-  try {
-    const parsed: unknown = JSON.parse(raw)
-    if (!isRecord(parsed) || parsed.v !== 1) return []
-    const records: SavedSetupRecord[] = []
-    for (const side of ['A', 'B'] as const) {
-      const setup = parseSavedSetup(parsed[side])
-      if (!setup) continue
-      records.push({
-        id: createSetupId(records.map((record) => record.id)),
-        name: `Setup ${side}`,
-        setup,
-      })
-    }
-    return records
-  } catch {
-    return []
+  return migrateLegacyCompareSlotsData(raw).records
+}
+
+export function resolveSeedRider(
+  activeId: string | null,
+  records: readonly SavedSetupRecord[],
+  legacyRiders: ReadonlyMap<string, RiderInputs>,
+): RiderInputs {
+  if (activeId !== null) {
+    const activeRider = legacyRiders.get(activeId)
+    if (activeRider) return cloneRider(activeRider)
   }
+  for (const record of records) {
+    const rider = legacyRiders.get(record.id)
+    if (rider) return cloneRider(rider)
+  }
+  return cloneRider(BASELINE_RIDER)
 }
 
 export function parseEditorMeta(raw: string | null): EditorMeta | null {
@@ -459,7 +501,11 @@ export function serializeEditorMeta(meta: EditorMeta): string {
   })
 }
 
-export function getSavedSetupSummary(saved: SavedSetup, units: UnitSystem): string {
-  const targetSaddle = getTargetSaddleHeight(savedSetupToState(saved, units))
-  return `${formatRiderHeight(saved.rider.height, units)} rider · ${formatFitLength(targetSaddle, units)} saddle · ${formatFitLength(saved.geometry.wheelbase, units)} wheelbase`
+export function getSavedSetupSummary(
+  saved: SavedSetup,
+  units: UnitSystem,
+  rider: RiderInputs,
+): string {
+  const targetSaddle = getTargetSaddleHeight(savedSetupToState(saved, units), rider)
+  return `${formatFitLength(targetSaddle, units)} saddle · ${formatFitLength(saved.geometry.wheelbase, units)} wheelbase`
 }

@@ -3,6 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/svelte'
 import { tick } from 'svelte'
 import App from './App.svelte'
+import { createDefaultState } from './lib/setup'
+import { toSavedSetup } from './lib/setups'
 
 function installBrowserStubs(): void {
   Object.defineProperty(window, 'matchMedia', {
@@ -175,7 +177,128 @@ describe('App setup and dialog flows', () => {
     await fireEvent.click(within(dialog).getByRole('button', { name: 'Compare' }))
     await tick()
     expect(screen.getByRole('heading', { level: 1, name: / vs / })).toBeTruthy()
-    expect(screen.getByRole('heading', { name: 'Frame & rider inputs' })).toBeTruthy()
+    expect(screen.getByRole('heading', { name: 'Frame inputs' })).toBeTruthy()
     expect(screen.getByRole('heading', { name: 'Solved geometry & fit' })).toBeTruthy()
+    expect(screen.queryByRole('rowheader', { name: 'Rider height' })).toBeNull()
+    expect(screen.queryByRole('rowheader', { name: 'Inseam length' })).toBeNull()
+    expect(screen.getByRole('button', { name: /^Rider 175 cm \/ 81 cm$/ })).toBeTruthy()
+  })
+
+  it('edits the global rider from the header popover and persists valid values', async () => {
+    render(App)
+    await tick()
+    const riderButton = screen.getByRole('button', { name: 'Rider 175 cm / 81 cm' })
+    expect(riderButton.getAttribute('aria-expanded')).toBe('false')
+
+    await fireEvent.click(riderButton)
+    const popover = await screen.findByRole('dialog', { name: 'Rider settings' })
+    expect(riderButton.getAttribute('aria-expanded')).toBe('true')
+    const heightInput = within(popover).getByLabelText('Rider height') as HTMLInputElement
+    expect(within(popover).getByLabelText('Inseam length')).toBeTruthy()
+
+    await fireEvent.input(heightInput, { target: { value: '185' } })
+    await fireEvent.blur(heightInput)
+    await tick()
+    expect(screen.getByRole('button', { name: 'Rider 185 cm / 81 cm' })).toBeTruthy()
+    expect(
+      JSON.parse(window.localStorage.getItem('bike-geometry-studio.rider.v1') ?? 'null'),
+    ).toEqual({ v: 1, height: 1850, inseam: 810 })
+
+    await fireEvent.keyDown(window, { key: 'Escape' })
+    await tick()
+    expect(screen.queryByRole('dialog', { name: 'Rider settings' })).toBeNull()
+  })
+
+  it('keeps the global rider outside setup edits and Reset', async () => {
+    render(App)
+    await saveAs('Road fit')
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Rider 175 cm / 81 cm' }))
+    const popover = await screen.findByRole('dialog', { name: 'Rider settings' })
+    const heightInput = within(popover).getByLabelText('Rider height') as HTMLInputElement
+    await fireEvent.input(heightInput, { target: { value: '185' } })
+    await fireEvent.blur(heightInput)
+    await tick()
+    expect(screen.queryByText('Unsaved changes')).toBeNull()
+    const updateButton = screen.getByRole('button', { name: 'Update setup' })
+    expect((updateButton as HTMLButtonElement).disabled).toBe(true)
+
+    await fireEvent.click(document.body)
+    await tick()
+    expect(screen.queryByRole('dialog', { name: 'Rider settings' })).toBeNull()
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Reset' }))
+    await tick()
+    expect(screen.getByRole('button', { name: 'Rider 185 cm / 81 cm' })).toBeTruthy()
+    expect(currentSetupName()).toBe('Current setup')
+  })
+
+  it('keeps a stored saddle override intact and clamps it at runtime when the rider changes', async () => {
+    window.history.replaceState({}, '', '/?saddleHeight=900')
+    render(App)
+    await saveAs('Override fit')
+    await tick()
+
+    const storedSetups = () =>
+      JSON.parse(window.localStorage.getItem('bike-geometry-studio.setups.v3') ?? 'null') as {
+        setups: Array<{ setup: { saddleOverride: number | null } }>
+      }
+    expect(storedSetups().setups[0].setup.saddleOverride).toBe(900)
+    const initialHint = screen.getByText(
+      /Saved override 900 mm is clamped to this rider's max/,
+    ).textContent
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Rider 175 cm / 81 cm' }))
+    const popover = await screen.findByRole('dialog', { name: 'Rider settings' })
+    const heightInput = within(popover).getByLabelText('Rider height') as HTMLInputElement
+    const inseamInput = within(popover).getByLabelText('Inseam length') as HTMLInputElement
+    await fireEvent.input(heightInput, { target: { value: '160' } })
+    await fireEvent.blur(heightInput)
+    await fireEvent.input(inseamInput, { target: { value: '70' } })
+    await fireEvent.blur(inseamInput)
+    await tick()
+
+    expect(screen.queryByText('Unsaved changes')).toBeNull()
+    expect(storedSetups().setups[0].setup.saddleOverride).toBe(900)
+    const changedHint = screen.getByText(
+      /Saved override 900 mm is clamped to this rider's max/,
+    ).textContent
+    expect(changedHint).not.toBe(initialHint)
+  })
+
+  it('migrates legacy saved setups and seeds the global rider on load', async () => {
+    const legacySetup = toSavedSetup(createDefaultState())
+    window.localStorage.setItem(
+      'bike-geometry-studio.setups.v2',
+      JSON.stringify({
+        v: 2,
+        setups: [
+          {
+            id: 'legacy-id',
+            name: 'Legacy road',
+            setup: { ...legacySetup, rider: { height: 1800, inseam: 850 } },
+          },
+        ],
+      }),
+    )
+    window.localStorage.setItem(
+      'bike-geometry-studio.editor.v1',
+      JSON.stringify({ v: 1, activeId: 'legacy-id', search: '' }),
+    )
+
+    render(App)
+    await tick()
+
+    expect(currentSetupName()).toBe('Legacy road')
+    expect(screen.getByRole('button', { name: 'Rider 180 cm / 85 cm' })).toBeTruthy()
+    expect(window.localStorage.getItem('bike-geometry-studio.setups.v2')).toBeNull()
+    const stored = JSON.parse(
+      window.localStorage.getItem('bike-geometry-studio.setups.v3') ?? 'null',
+    ) as { v: number; setups: Array<{ setup: Record<string, unknown> }> }
+    expect(stored.v).toBe(3)
+    expect('rider' in stored.setups[0].setup).toBe(false)
+    expect(
+      JSON.parse(window.localStorage.getItem('bike-geometry-studio.rider.v1') ?? 'null'),
+    ).toEqual({ v: 1, height: 1800, inseam: 850 })
   })
 })

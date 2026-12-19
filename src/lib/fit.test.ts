@@ -19,13 +19,14 @@ import {
   getTargetSaddleHeight,
   toGeometryParams,
 } from './setup'
-import { FIXTURE_IDS, fixtureState, type FixtureId } from './testFixtures'
+import { FIXTURE_IDS, fixtureRider, fixtureState, type FixtureId } from './testFixtures'
 
 function modelForFixture(id: FixtureId): RiderModel {
   const state = fixtureState(id)
-  const result = solveGeometry(toGeometryParams(state))
+  const rider = fixtureRider(id)
+  const result = solveGeometry(toGeometryParams(state, rider))
   if (!result.ok) throw new Error(result.errors.join(' '))
-  return buildRiderModel(result.geometry, state.rider)
+  return buildRiderModel(result.geometry, rider)
 }
 
 function metric(model: RiderModel, id: FitMetricId) {
@@ -140,15 +141,16 @@ describe('fit model for the test fixtures', () => {
   it('limits saddle height so the leg is straight but reachable at the bottom pedal', () => {
     for (const id of FIXTURE_IDS) {
       const state = fixtureState(id)
-      const auto = getTargetSaddleHeight(state)
-      const max = getMaxSaddleHeight(state)
+      const rider = fixtureRider(id)
+      const auto = getTargetSaddleHeight(state, rider)
+      const max = getMaxSaddleHeight(state, rider)
       expect(max).toBeGreaterThan(auto)
       expect(max).toBeLessThan(FIELD_LIMITS.saddleHeight.max)
 
       state.saddleOverride = max
-      const result = solveGeometry(toGeometryParams(state))
+      const result = solveGeometry(toGeometryParams(state, rider))
       if (!result.ok) throw new Error(result.errors.join(' '))
-      const model = buildRiderModel(result.geometry, state.rider)
+      const model = buildRiderModel(result.geometry, rider)
       expect(model.flags.legsUnreachableAtBottom).toBe(false)
       const knee = metric(model, 'kneeBottom')
       expect(knee.value).toBeGreaterThan(179)
@@ -156,45 +158,46 @@ describe('fit model for the test fixtures', () => {
 
       const nextHeight = max + 1
       const params = {
-        ...toGeometryParams(state),
+        ...toGeometryParams(state, rider),
         saddleHeight: nextHeight,
         saddleForeAft: solveKopsForeAft(
           {
-            ...toGeometryParams(state),
+            ...toGeometryParams(state, rider),
             saddleHeight: nextHeight,
           },
-          state.rider,
+          rider,
         ),
       }
       const beyond = solveGeometry(params)
       if (!beyond.ok) throw new Error(beyond.errors.join(' '))
-      const beyondModel = buildRiderModel(beyond.geometry, state.rider)
+      const beyondModel = buildRiderModel(beyond.geometry, rider)
       expect(beyondModel.flags.legsUnreachableAtBottom).toBe(true)
     }
   })
 
   it('clamps saddle overrides to the reachable maximum and respects fixed fore/aft', () => {
     const state = fixtureState('road')
-    const autoMax = getMaxSaddleHeight(state)
+    const rider = fixtureRider('road')
+    const autoMax = getMaxSaddleHeight(state, rider)
     expect(autoMax).toBeCloseTo(696.86, 1)
     expect(
       solveMaxSaddleHeight(
         { seatTubeAngle: 73.5, crankLength: 172.5, saddleForeAft: null },
-        state.rider,
+        rider,
       ),
     ).toBeCloseTo(autoMax, 6)
 
     state.saddleOverride = 1000
-    expect(getTargetSaddleHeight(state)).toBeCloseTo(autoMax, 6)
-    expect(toGeometryParams(state).saddleHeight).toBeCloseTo(autoMax, 6)
+    expect(getTargetSaddleHeight(state, rider)).toBeCloseTo(autoMax, 6)
+    expect(toGeometryParams(state, rider).saddleHeight).toBeCloseTo(autoMax, 6)
 
     state.saddleForeAftOverride = 12
-    const fixedMax = getMaxSaddleHeight(state)
+    const fixedMax = getMaxSaddleHeight(state, rider)
     expect(fixedMax).toBeCloseTo(699.14, 1)
     expect(fixedMax).toBeLessThan(autoMax + 5)
 
-    state.rider.inseam = 700
-    expect(getMaxSaddleHeight(state)).toBeLessThan(fixedMax)
+    rider.inseam = 700
+    expect(getMaxSaddleHeight(state, rider)).toBeLessThan(fixedMax)
   })
 
   it('matches road fixture bar drop and the upright endurance and gravel bars', () => {
@@ -223,6 +226,7 @@ describe('fit model for the test fixtures', () => {
   it('defaults saddle fore/aft to KOPS with the knee over the 3 o’clock pedal spindle', () => {
     for (const id of FIXTURE_IDS) {
       const state = fixtureState(id)
+      const rider = fixtureRider(id)
       const model = modelForFixture(id)
       const pose = model.poseAt(0)
       expect(pose.near.pedal.x).toBeCloseTo(model.bike.params.crankLength, 6)
@@ -234,16 +238,17 @@ describe('fit model for the test fixtures', () => {
       expect(foreAft.unit).toBe('length')
       expect(foreAft.status).toBe('neutral')
       expect(foreAft.note).toBe('Positive forward of seat tube axis')
-      expect(toGeometryParams(state).saddleForeAft).toBeCloseTo(foreAft.value, 6)
+      expect(toGeometryParams(state, rider).saddleForeAft).toBeCloseTo(foreAft.value, 6)
     }
   })
 
   it('honors a manual saddle fore/aft override', () => {
     const state = fixtureState('road')
+    const rider = fixtureRider('road')
     state.saddleForeAftOverride = 15
-    const result = solveGeometry(toGeometryParams(state))
+    const result = solveGeometry(toGeometryParams(state, rider))
     if (!result.ok) throw new Error(result.errors.join(' '))
-    const model = buildRiderModel(result.geometry, state.rider)
+    const model = buildRiderModel(result.geometry, rider)
     expect(metric(model, 'saddleForeAft').value).toBe(15)
     const pose = model.poseAt(0)
     expect(pose.near.knee.x).toBeGreaterThan(pose.near.pedal.x)
@@ -327,13 +332,14 @@ describe('pedaling pose through a full crank turn', () => {
 describe('unreachable contact hints', () => {
   it('flags hoods that are out of reach', () => {
     const baseState = fixtureState('road')
-    const result = solveGeometry(toGeometryParams(baseState))
+    const rider = fixtureRider('road')
+    const result = solveGeometry(toGeometryParams(baseState, rider))
     if (!result.ok) throw new Error(result.errors.join(' '))
     const farBike = {
       ...result.geometry,
       hood: { x: result.geometry.hood.x + 900, y: result.geometry.hood.y - 300 },
     }
-    const model = buildRiderModel(farBike, baseState.rider)
+    const model = buildRiderModel(farBike, rider)
     expect(model.flags.armsUnreachable).toBe(true)
     const elbow = metric(model, 'elbowAngle')
     expect(elbow.status).toBe('hint')
@@ -343,7 +349,10 @@ describe('unreachable contact hints', () => {
 
   it('flags legs that cannot reach the bottom pedal', () => {
     const baseState = fixtureState('road')
-    const result = solveGeometry({ ...toGeometryParams(baseState), saddleHeight: 900 })
+    const result = solveGeometry({
+      ...toGeometryParams(baseState, fixtureRider('road')),
+      saddleHeight: 900,
+    })
     if (!result.ok) throw new Error(result.errors.join(' '))
     const model = buildRiderModel(result.geometry, { height: 1750, inseam: 700 })
     expect(model.flags.legsUnreachableAtBottom).toBe(true)

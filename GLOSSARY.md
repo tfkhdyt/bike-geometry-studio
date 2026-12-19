@@ -7,10 +7,13 @@ A 2D side-view workspace for exploring bike frame geometry against a rider.
 ### Setups
 
 **Current setup**:
-The editable bike and rider configuration in the editor. It includes geometry, advanced assumptions, rider height and inseam, saddle overrides, and the active display units.
+The editable bike configuration in the editor. It includes geometry, advanced assumptions, saddle overrides, and the active display units. It does not include the **Global rider**.
+
+**Global rider**:
+The shared rider height and inseam used across the editor, **Saved setup** summaries, and comparisons. Changing it recalculates default **Saddle height** and **Saddle fore/aft**, but does not modify a **Current setup** or create **Unsaved changes**.
 
 **Saved setup**:
-A named snapshot of a **Current setup** kept by the user. It stores geometry, advanced assumptions, rider inputs, and saddle overrides, but not the active display units.
+A named snapshot of a **Current setup** kept by the user. It stores geometry, advanced assumptions, and saddle overrides, but not the **Global rider** or the active display units.
 _Avoid_: Preset, slot, profile
 
 **Saved setup library**:

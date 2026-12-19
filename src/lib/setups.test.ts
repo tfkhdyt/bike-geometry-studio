@@ -3,15 +3,19 @@ import {
   EDITOR_STATE_STORAGE_KEY,
   LEGACY_COMPARE_STORAGE_KEY,
   LEGACY_SETUPS_STORAGE_KEY,
+  LEGACY_SETUPS_V2_STORAGE_KEY,
   MAX_SETUP_NAME_LENGTH,
   SETUPS_STORAGE_KEY,
   cloneSavedSetup,
   getSavedSetupSummary,
   migrateLegacyCompareSlots,
+  migrateLegacyCompareSlotsData,
   normalizeSetupName,
   parseEditorMeta,
   parseSavedSetup,
   parseSetups,
+  parseSetupsMigration,
+  resolveSeedRider,
   savedSetupMatchesState,
   savedSetupToState,
   serializeEditorMeta,
@@ -24,7 +28,7 @@ import {
   type SavedSetupRecord,
 } from './setups'
 import { createDefaultState } from './setup'
-import { fixtureState } from './testFixtures'
+import { fixtureRider, fixtureState } from './testFixtures'
 
 function jsonClone<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T
@@ -50,7 +54,7 @@ function legacySaved(id: 'road' | 'endurance' | 'gravel') {
   return {
     geometry,
     advanced,
-    rider: current.rider,
+    rider: fixtureRider(id),
     saddleOverride: current.saddleOverride,
     saddleForeAftOverride: current.saddleForeAftOverride,
   }
@@ -63,16 +67,15 @@ describe('saved setup snapshots', () => {
     expect(saved.geometry.seatTubeLength).toBe(560)
     expect(saved.saddleOverride).toBeNull()
     expect(saved.saddleForeAftOverride).toBeNull()
+    expect('rider' in saved).toBe(false)
 
     state.geometry.seatTubeLength = 620
     state.advanced.tireWidth = 45
-    state.rider.height = 1900
     state.saddleOverride = 900
     state.saddleForeAftOverride = 18
 
     expect(saved.geometry.seatTubeLength).toBe(560)
     expect(saved.advanced.tireWidth).toBe(28)
-    expect(saved.rider.height).toBe(1750)
     expect(saved.saddleOverride).toBeNull()
     expect(saved.saddleForeAftOverride).toBeNull()
 
@@ -80,12 +83,13 @@ describe('saved setup snapshots', () => {
     expect(restored.units).toBe('imperial')
     expect(restored.geometry).toEqual(saved.geometry)
     expect(restored.saddleForeAftOverride).toBeNull()
+    expect('rider' in restored).toBe(false)
     restored.geometry.seatTubeLength = 500
     restored.advanced.tireWidth = 30
-    restored.rider.height = 1600
+    restored.saddleOverride = 750
     expect(saved.geometry.seatTubeLength).toBe(560)
     expect(saved.advanced.tireWidth).toBe(28)
-    expect(saved.rider.height).toBe(1750)
+    expect(saved.saddleOverride).toBeNull()
   })
 
   it('keeps saddle overrides in a saved setup', () => {
@@ -157,7 +161,6 @@ describe('saved setup validation', () => {
     expect(parseSavedSetup({ ...saved, advanced: { ...saved.advanced, tireWidth: 5 } })).toBeNull()
     expect(parseSavedSetup({ ...saved, advanced: { ...saved.advanced, headsetLowerStack: -1 } })).toBeNull()
     expect(parseSavedSetup({ ...saved, advanced: { ...saved.advanced, headsetLowerStack: 31 } })).toBeNull()
-    expect(parseSavedSetup({ ...saved, rider: { height: 1750, inseam: 1800 } })).toBeNull()
     expect(parseSavedSetup({ ...saved, saddleOverride: 200 })).toBeNull()
     expect(parseSavedSetup({ ...saved, saddleOverride: 'auto' })).toBeNull()
     expect(parseSavedSetup({ ...saved, saddleForeAftOverride: 200 })).toBeNull()
@@ -177,6 +180,12 @@ describe('saved setup validation', () => {
     expect('effectiveTopTube' in (parsed?.geometry ?? {})).toBe(false)
     expect('forkLength' in (parsed?.advanced ?? {})).toBe(false)
     expect(parsed?.advanced.headsetLowerStack).toBe(0)
+  })
+
+  it('ignores legacy rider fields inside saved setups', () => {
+    const saved = toSavedSetup(createDefaultState())
+    expect(parseSavedSetup({ ...saved, rider: { height: 1750, inseam: 1800 } })).toEqual(saved)
+    expect('rider' in (parseSavedSetup({ ...saved, rider: { height: 1750, inseam: 810 } }) ?? {})).toBe(false)
   })
 
   it('defaults a missing headset lower stack to zero', () => {
@@ -224,7 +233,8 @@ describe('setup names and ordering', () => {
 
 describe('saved setup storage', () => {
   it('uses versioned local storage keys', () => {
-    expect(SETUPS_STORAGE_KEY).toBe('bike-geometry-studio.setups.v2')
+    expect(SETUPS_STORAGE_KEY).toBe('bike-geometry-studio.setups.v3')
+    expect(LEGACY_SETUPS_V2_STORAGE_KEY).toBe('bike-geometry-studio.setups.v2')
     expect(LEGACY_SETUPS_STORAGE_KEY).toBe('bike-geometry-studio.setups.v1')
     expect(LEGACY_COMPARE_STORAGE_KEY).toBe('bike-geometry-studio.compare.v1')
     expect(EDITOR_STATE_STORAGE_KEY).toBe('bike-geometry-studio.editor.v1')
@@ -241,9 +251,14 @@ describe('saved setup storage', () => {
 
     const raw = serializeSetups(records)
     expect(raw).not.toBeNull()
-    const parsed = JSON.parse(raw as string) as { v: number; setups: Array<{ id: string }> }
-    expect(parsed.v).toBe(2)
+    const parsed = JSON.parse(raw as string) as {
+      v: number
+      setups: Array<{ id: string; setup: Record<string, unknown> }>
+    }
+    expect(parsed.v).toBe(3)
     expect(parsed.setups[0].id).toBe('id-road')
+    expect('rider' in parsed.setups[0].setup).toBe(false)
+    expect(raw).not.toContain('"rider"')
     expect(parseSetups(raw)).toEqual(records)
   })
 
@@ -256,6 +271,7 @@ describe('saved setup storage', () => {
     expect(parsed).toHaveLength(1)
     expect(parsed[0].id).toBe('legacy-1')
     expect(parsed[0].name).toBe('Old fit')
+    expect('rider' in parsed[0].setup).toBe(false)
     expect(parsed[0].setup.geometry.frameStack).toBeCloseTo(
       fixtureState('road').geometry.frameStack,
       6,
@@ -266,10 +282,35 @@ describe('saved setup storage', () => {
     )
   })
 
+  it('reads legacy v2 setups without rider and extracts valid riders for seeding', () => {
+    const road = toSavedSetup(fixtureState('road'))
+    const raw = JSON.stringify({
+      v: 2,
+      setups: [
+        {
+          id: 'road-id',
+          name: 'Road fit',
+          setup: { ...road, rider: { height: 1750, inseam: 810 } },
+        },
+        {
+          id: 'bad-rider',
+          name: 'Bad rider',
+          setup: { ...road, rider: { height: 1750, inseam: 1800 } },
+        },
+      ],
+    })
+    const migration = parseSetupsMigration(raw, 2)
+    expect(migration.records.map((entry) => entry.name)).toEqual(['Road fit', 'Bad rider'])
+    expect('rider' in migration.records[0].setup).toBe(false)
+    expect(migration.legacyRiders.get('road-id')).toEqual({ height: 1750, inseam: 810 })
+    expect(migration.legacyRiders.has('bad-rider')).toBe(false)
+    expect(parseSetups(raw, 2)).toEqual(migration.records)
+  })
+
   it('drops corrupt or duplicate entries while keeping valid setups', () => {
     const road = record('id-road', 'Road fit')
     const raw = JSON.stringify({
-      v: 2,
+      v: 3,
       setups: [
         road,
         { id: 'bad-setup', name: 'Broken', setup: { geometry: { bad: true } } },
@@ -288,6 +329,7 @@ describe('saved setup storage', () => {
     expect(parseSetups('[]')).toEqual([])
     expect(parseSetups('{"v":1,"setups":[]}')).toEqual([])
     expect(parseSetups('{"v":2,"setups":[]}')).toEqual([])
+    expect(parseSetups('{"v":3,"setups":[]}')).toEqual([])
   })
 
   it('migrates legacy compare A and B slots to named setups', () => {
@@ -304,7 +346,12 @@ describe('saved setup storage', () => {
     expect(migrated[0].setup.geometry.frameReach).toBeCloseTo(road.geometry.frameReach, 6)
     expect(migrated[1].setup.geometry.frameStack).toBeCloseTo(gravel.geometry.frameStack, 6)
     expect(migrated[1].setup.geometry.frameReach).toBeCloseTo(gravel.geometry.frameReach, 6)
+    expect('rider' in migrated[0].setup).toBe(false)
     expect(new Set(migrated.map((entry) => entry.id)).size).toBe(2)
+
+    const migration = migrateLegacyCompareSlotsData(legacy)
+    expect(migration.legacyRiders.get(migration.records[0].id)).toEqual(fixtureRider('road'))
+    expect(migration.legacyRiders.get(migration.records[1].id)).toEqual(fixtureRider('gravel'))
 
     const one = migrateLegacyCompareSlots(
       JSON.stringify({ v: 1, A: null, B: legacySaved('gravel') }),
@@ -326,6 +373,26 @@ describe('saved setup storage', () => {
   })
 })
 
+describe('global rider seed migration', () => {
+  it('seeds from the active setup rider, then first valid setup rider, then baseline', () => {
+    const records = [record('1', 'First'), record('2', 'Second')]
+    const legacyRiders = new Map([
+      ['1', { height: 1700, inseam: 790 }],
+      ['2', { height: 1800, inseam: 840 }],
+    ])
+    expect(resolveSeedRider('2', records, legacyRiders)).toEqual({ height: 1800, inseam: 840 })
+    expect(resolveSeedRider('missing', records, legacyRiders)).toEqual({ height: 1700, inseam: 790 })
+    expect(resolveSeedRider(null, records, legacyRiders)).toEqual({ height: 1700, inseam: 790 })
+    expect(resolveSeedRider(null, records, new Map())).toEqual({ height: 1750, inseam: 810 })
+  })
+
+  it('skips setups without a valid legacy rider', () => {
+    const records = [record('1', 'First'), record('2', 'Second')]
+    const legacyRiders = new Map([['2', { height: 1800, inseam: 840 }]])
+    expect(resolveSeedRider('1', records, legacyRiders)).toEqual({ height: 1800, inseam: 840 })
+  })
+})
+
 describe('editor metadata and summaries', () => {
   it('round-trips active setup identity and the last URL search string', () => {
     expect(parseEditorMeta(null)).toBeNull()
@@ -339,15 +406,17 @@ describe('editor metadata and summaries', () => {
     })
   })
 
-  it('formats saved setup summaries in the active display units', () => {
+  it('formats saved setup summaries in the active display units with the global rider', () => {
     const road = toSavedSetup(fixtureState('road'))
-    expect(getSavedSetupSummary(road, 'metric')).toBe(
-      '175 cm rider · 656 mm saddle · 990 mm wheelbase',
+    const rider = fixtureRider('road')
+    expect(getSavedSetupSummary(road, 'metric', rider)).toBe('656 mm saddle · 990 mm wheelbase')
+    expect(getSavedSetupSummary(road, 'metric', { height: 1750, inseam: 700 })).not.toBe(
+      '656 mm saddle · 990 mm wheelbase',
     )
 
     road.saddleOverride = 680
-    expect(getSavedSetupSummary(road, 'imperial')).toBe(
-      '5 ft 8.9 in rider · 26.77 in saddle · 38.98 in wheelbase',
+    expect(getSavedSetupSummary(road, 'imperial', rider)).toBe(
+      '26.77 in saddle · 38.98 in wheelbase',
     )
   })
 })

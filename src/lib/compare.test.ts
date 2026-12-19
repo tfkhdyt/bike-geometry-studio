@@ -5,7 +5,7 @@ import {
   type CompareSide,
 } from './compare'
 import { toSavedSetup, type SavedSetupRecord } from './setups'
-import { fixtureState } from './testFixtures'
+import { fixtureRider, fixtureState } from './testFixtures'
 
 function recordFor(
   id: string,
@@ -15,10 +15,12 @@ function recordFor(
   return { id, name, setup: toSavedSetup(fixtureState(fixture)) }
 }
 
+const GLOBAL_RIDER = fixtureRider('road')
+
 describe('compare sides', () => {
   it('builds drawable models, names, and summaries with current units', () => {
-    const road = buildCompareSide('A', recordFor('road-id', 'Road fit', 'road'), 'metric')
-    const gravel = buildCompareSide('B', recordFor('gravel-id', 'Gravel fit', 'gravel'), 'imperial')
+    const road = buildCompareSide('A', recordFor('road-id', 'Road fit', 'road'), 'metric', GLOBAL_RIDER)
+    const gravel = buildCompareSide('B', recordFor('gravel-id', 'Gravel fit', 'gravel'), 'imperial', GLOBAL_RIDER)
 
     expect(road.id).toBe('A')
     expect(road.setupId).toBe('road-id')
@@ -27,28 +29,30 @@ describe('compare sides', () => {
     expect(road.geometryError).toBe(false)
     expect(road.model).not.toBeNull()
     expect(road.result.ok).toBe(true)
+    expect(road.model?.rider).toEqual(GLOBAL_RIDER)
     expect(road.model?.bike.forkLength).toBeCloseTo(370, 6)
     expect(road.model?.bike.forkOffset).toBeCloseTo(45.09, 1)
     expect(road.model?.bike.effectiveTopTube).toBeCloseTo(555, 6)
     expect(road.model?.metrics.find((metric) => metric.id === 'barDrop')?.value).toBeCloseTo(28.9, 1)
     expect(road.model?.metrics.find((metric) => metric.id === 'saddleForeAft')?.value).toBeCloseTo(-28.35, 1)
-    expect(road.summary).toBe('175 cm rider · 656 mm saddle · 990 mm wheelbase')
+    expect(road.summary).toBe('656 mm saddle · 990 mm wheelbase')
 
     expect(gravel.id).toBe('B')
     expect(gravel.name).toBe('Gravel fit')
     expect(gravel.state.units).toBe('imperial')
     expect(gravel.errors).toEqual([])
     expect(gravel.model).not.toBeNull()
+    expect(gravel.model?.rider).toEqual(GLOBAL_RIDER)
     expect(gravel.model?.bike.wheelRadius).toBe(351)
-    expect(gravel.summary).toContain('5 ft 10.1 in rider')
+    expect(gravel.summary).toMatch(/in saddle · .* in wheelbase$/)
   })
 
   it('reports geometry errors per side without losing the other side', () => {
     const impossible = recordFor('bad-id', 'Impossible', 'road')
     impossible.setup.geometry.frameReach = 500
 
-    const bad = buildCompareSide('B', impossible, 'metric')
-    const good = buildCompareSide('A', recordFor('good-id', 'Endurance fit', 'endurance'), 'metric')
+    const bad = buildCompareSide('B', impossible, 'metric', GLOBAL_RIDER)
+    const good = buildCompareSide('A', recordFor('good-id', 'Endurance fit', 'endurance'), 'metric', GLOBAL_RIDER)
 
     expect(bad.geometryError).toBe(true)
     expect(bad.model).toBeNull()
@@ -61,7 +65,7 @@ describe('compare sides', () => {
     const road = recordFor('override-id', 'Custom fit', 'road')
     road.setup.saddleOverride = 680
     road.setup.saddleForeAftOverride = 12
-    const side = buildCompareSide('A', road, 'metric')
+    const side = buildCompareSide('A', road, 'metric', GLOBAL_RIDER)
     expect(side.name).toBe('Custom fit')
     expect(side.model?.bike.params.saddleHeight).toBeCloseTo(680, 6)
     expect(side.model?.metrics.find((metric) => metric.id === 'saddleHeight')?.value).toBeCloseTo(
@@ -78,8 +82,8 @@ describe('switch preview frames', () => {
     const gravel = recordFor('gravel-id', 'Gravel fit', 'gravel')
     gravel.setup.advanced.wheelStandard = '650b'
     return [
-      buildCompareSide('A', recordFor('road-id', 'Road fit', 'road'), 'metric'),
-      buildCompareSide('B', gravel, 'metric'),
+      buildCompareSide('A', recordFor('road-id', 'Road fit', 'road'), 'metric', GLOBAL_RIDER),
+      buildCompareSide('B', gravel, 'metric', GLOBAL_RIDER),
     ]
   }
 
@@ -89,19 +93,18 @@ describe('switch preview frames', () => {
     const end = buildSwitchFrame(sideA, sideB, 1)
 
     expect(start?.geometry.wheelRadius).toBeCloseTo(339, 6)
-    expect(start?.model.rider).toEqual({ height: 1750, inseam: 810 })
+    expect(start?.model.rider).toEqual(GLOBAL_RIDER)
     expect(end?.geometry.wheelRadius).toBeCloseTo(584 / 2 + 40, 6)
-    expect(end?.model.rider).toEqual({ height: 1780, inseam: 830 })
+    expect(end?.model.rider).toEqual(GLOBAL_RIDER)
   })
 
-  it('interpolates bike geometry, wheel diameter, rider inputs, and saddle values', () => {
+  it('interpolates bike geometry, wheel diameter, and saddle values with the global rider fixed', () => {
     const [sideA, sideB] = validSides()
     const frame = buildSwitchFrame(sideA, sideB, 0.5)
     expect(frame).not.toBeNull()
     if (!frame) return
 
-    expect(frame.model.rider.height).toBeCloseTo(1765, 6)
-    expect(frame.model.rider.inseam).toBeCloseTo(820, 6)
+    expect(frame.model.rider).toEqual(GLOBAL_RIDER)
     expect(frame.geometry.beadSeatDiameter).toBeCloseTo((622 + 584) / 2, 6)
     expect(frame.geometry.wheelRadius).toBeCloseTo(
       (622 + 584) / 4 + (28 + 40) / 2,
@@ -120,8 +123,8 @@ describe('switch preview frames', () => {
   it('returns null when either side cannot be solved', () => {
     const bad = recordFor('bad-id', 'Impossible', 'road')
     bad.setup.geometry.frameReach = 500
-    const sideA = buildCompareSide('A', recordFor('road-id', 'Road fit', 'road'), 'metric')
-    const sideB = buildCompareSide('B', bad, 'metric')
+    const sideA = buildCompareSide('A', recordFor('road-id', 'Road fit', 'road'), 'metric', GLOBAL_RIDER)
+    const sideB = buildCompareSide('B', bad, 'metric', GLOBAL_RIDER)
     expect(buildSwitchFrame(sideA, sideB, 0.5)).toBeNull()
   })
 })

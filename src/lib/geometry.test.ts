@@ -14,10 +14,10 @@ import {
 } from './geometry'
 import { buildRiderModel } from './fit'
 import { toGeometryParams } from './setup'
-import { FIXTURE_IDS, fixtureState, type FixtureId } from './testFixtures'
+import { FIXTURE_IDS, fixtureRider, fixtureState, type FixtureId } from './testFixtures'
 
 function paramsForFixture(id: FixtureId): GeometryParams {
-  return toGeometryParams(fixtureState(id))
+  return toGeometryParams(fixtureState(id), fixtureRider(id))
 }
 
 function solvedParams(overrides: Partial<GeometryParams> = {}): GeometryParams {
@@ -63,7 +63,9 @@ describe('solveGeometry for the test fixtures', () => {
   })
 
   it('solves the endurance and gravel fixtures', () => {
-    const results = FIXTURE_IDS.map((id) => solveGeometry(toGeometryParams(fixtureState(id))))
+    const results = FIXTURE_IDS.map((id) =>
+      solveGeometry(toGeometryParams(fixtureState(id), fixtureRider(id))),
+    )
     for (const result of results) {
       expect(result.ok).toBe(true)
       if (result.ok) {
@@ -88,7 +90,7 @@ describe('solveGeometry for the test fixtures', () => {
 
   it('rebuilds every frame constraint from the solved coordinates', () => {
     for (const id of FIXTURE_IDS) {
-      const params = toGeometryParams(fixtureState(id))
+      const params = toGeometryParams(fixtureState(id), fixtureRider(id))
       const result = solveGeometry(params)
       expect(result.ok).toBe(true)
       if (!result.ok) continue
@@ -220,11 +222,12 @@ describe('fixed drawing frame', () => {
   it('contains every fixture bike, rider, and callout area', () => {
     for (const id of FIXTURE_IDS) {
       const state = fixtureState(id)
-      const result = solveGeometry(toGeometryParams(state))
+      const rider = fixtureRider(id)
+      const result = solveGeometry(toGeometryParams(state, rider))
       expect(result.ok).toBe(true)
       if (!result.ok) continue
       const g = result.geometry
-      const model = buildRiderModel(g, state.rider)
+      const model = buildRiderModel(g, rider)
       const headTop = model.upper.headCenter.y + model.upper.headRadius * 1.16 + 36
       expect(g.rearAxle.x - g.wheelRadius - 34).toBeGreaterThan(DRAWING_VIEW.minX)
       expect(g.frontAxle.x + g.wheelRadius + 34).toBeLessThan(DRAWING_VIEW.maxX)

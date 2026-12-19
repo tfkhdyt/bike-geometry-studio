@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, render, screen, within } from '@testing-library/svelte'
 import CompareView from './CompareView.svelte'
-import { fixtureState } from '../testFixtures'
+import { fixtureRider, fixtureState } from '../testFixtures'
 import { toSavedSetup, type SavedSetupRecord } from '../setups'
 
 function makeRecords(reachDelta: number): Record<'A' | 'B', SavedSetupRecord> {
@@ -21,6 +21,7 @@ function renderCompare(reachDelta: number): void {
     props: {
       setups: makeRecords(reachDelta),
       units: 'metric',
+      rider: fixtureRider('road'),
       crankAngle: 0,
       crankDisplay: 0,
       playing: false,

@@ -12,9 +12,8 @@
   } from '../compare'
   import type { SavedSetupRecord } from '../setups'
   import { getWheelStandard } from '../geometry'
-  import type { FitMetricId } from '../fit'
+  import type { FitMetricId, RiderInputs } from '../fit'
   import {
-    MM_PER_CM,
     MM_PER_INCH,
     formatFitAngle,
     formatFitLength,
@@ -26,6 +25,7 @@
   interface Props {
     setups: Record<CompareSideId, SavedSetupRecord>
     units: UnitSystem
+    rider: RiderInputs
     crankAngle: number
     crankDisplay: number
     playing: boolean
@@ -42,6 +42,7 @@
   let {
     setups,
     units,
+    rider,
     crankAngle,
     crankDisplay,
     playing,
@@ -55,7 +56,7 @@
     onEdit,
   }: Props = $props()
 
-  type RowKind = 'length' | 'angle' | 'rider'
+  type RowKind = 'length' | 'angle'
   type PreviewMode = 'side-by-side' | 'switch'
 
   interface CompareRow {
@@ -72,14 +73,14 @@
     typeof window.matchMedia === 'function' &&
     window.matchMedia('(prefers-reduced-motion: reduce)').matches
 
-  const sideA = $derived(buildCompareSide('A', setups.A, units))
-  const sideB = $derived(buildCompareSide('B', setups.B, units))
+  const sideA = $derived(buildCompareSide('A', setups.A, units, rider))
+  const sideB = $derived(buildCompareSide('B', setups.B, units, rider))
   const sides = $derived([sideA, sideB] as const)
   const switchPreviewAvailable = $derived(sideA.model !== null && sideB.model !== null)
 
   let previewMode = $state<PreviewMode>('side-by-side')
   let switchSideId = $state<CompareSideId>('A')
-  let switchFrame = $state.raw<SwitchFrame | null>(null)
+  let morphPreview = $state.raw<SwitchFrame | null>(null)
   let switchT = 0
   let morphFrame: number | undefined
 
@@ -89,6 +90,8 @@
   function frameForSide(side: CompareSide): SwitchFrame | null {
     return side.model ? { geometry: side.model.bike, model: side.model } : null
   }
+
+  const switchFrame = $derived(morphPreview ?? frameForSide(activeSide))
 
   function cancelMorph(): void {
     if (morphFrame !== undefined) {
@@ -109,7 +112,7 @@
     if (mode === 'switch') {
       switchSideId = 'A'
       switchT = 0
-      switchFrame = frameForSide(sideA)
+      morphPreview = null
     }
   }
 
@@ -117,7 +120,7 @@
     cancelMorph()
     if (prefersReducedMotion || fromT === toT) {
       switchT = toT
-      switchFrame = frameForSide(toT === 0 ? sideA : sideB)
+      morphPreview = null
       return
     }
 
@@ -127,13 +130,13 @@
       const progress = Math.min(1, Math.max(0, (now - started) / duration))
       switchT = fromT + (toT - fromT) * easeInOutCubic(progress)
       const frame = buildSwitchFrame(sideA, sideB, switchT)
-      if (frame) switchFrame = frame
+      if (frame) morphPreview = frame
 
       if (progress < 1) {
         morphFrame = requestAnimationFrame(step)
       } else {
         switchT = toT
-        switchFrame = frameForSide(toT === 0 ? sideA : sideB)
+        morphPreview = null
         morphFrame = undefined
       }
     }
@@ -156,11 +159,6 @@
 
   function formatAngleValue(deg: number): string {
     return `${formatNumber(deg, 1)}°`
-  }
-
-  function formatRiderValue(mm: number): string {
-    if (units === 'imperial') return `${formatNumber(mm / MM_PER_INCH, 1)} in`
-    return `${formatNumber(mm / MM_PER_CM, 1)} cm`
   }
 
   function signedNumber(value: number, decimals: number): string {
@@ -202,19 +200,13 @@
         deltaSuffix = units === 'imperial' ? ' in' : ' mm'
         factor = units === 'imperial' ? MM_PER_INCH : 1
       }
-    } else if (kind === 'angle') {
+    } else {
       const format = outcome ? formatFitAngle : formatAngleValue
       aText = format(a)
       bText = format(b)
       deltaDecimals = 1
       deltaSuffix = '°'
       factor = 1
-    } else {
-      aText = formatRiderValue(a)
-      bText = formatRiderValue(b)
-      deltaDecimals = 1
-      deltaSuffix = units === 'imperial' ? ' in' : ' cm'
-      factor = units === 'imperial' ? MM_PER_INCH : MM_PER_CM
     }
 
     const aDisplay = roundTo(a / factor, deltaDecimals)
@@ -249,8 +241,6 @@
       makeRow('length', 'stemLength', 'Stem length', a.geometry.stemLength, b.geometry.stemLength),
       makeRow('length', 'headsetSpacer', 'Headset spacer', a.geometry.headsetSpacer, b.geometry.headsetSpacer),
       makeRow('length', 'crankLength', 'Crank length', a.geometry.crankLength, b.geometry.crankLength),
-      makeRow('rider', 'riderHeight', 'Rider height', a.rider.height, b.rider.height),
-      makeRow('rider', 'riderInseam', 'Inseam length', a.rider.inseam, b.rider.inseam),
     ]
   })
 
@@ -530,7 +520,7 @@
 
   <div class="compare-tables">
     <div class="compare-table-column">
-      {@render comparisonTable('Frame & rider inputs', inputRows, 'compare-inputs-title')}
+      {@render comparisonTable('Frame inputs', inputRows, 'compare-inputs-title')}
     </div>
     <div class="compare-table-column">
       {@render comparisonTable('Assumptions', assumptionRows, 'compare-assumptions-title')}

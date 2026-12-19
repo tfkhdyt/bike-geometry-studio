@@ -1,9 +1,16 @@
+import type { RiderInputs } from './fit'
 import { createDefaultState, type SetupState } from './setup'
 import type { UnitSystem } from './units'
 
 export type FixtureId = 'road' | 'endurance' | 'gravel'
 
 export const FIXTURE_IDS: readonly FixtureId[] = ['road', 'endurance', 'gravel']
+
+export function fixtureRider(id: FixtureId): RiderInputs {
+  if (id === 'endurance') return { height: 1720, inseam: 800 }
+  if (id === 'gravel') return { height: 1780, inseam: 830 }
+  return { height: 1750, inseam: 810 }
+}
 
 export function fixtureState(id: FixtureId, units: UnitSystem = 'metric'): SetupState {
   const state = createDefaultState(units)
@@ -33,7 +40,6 @@ export function fixtureState(id: FixtureId, units: UnitSystem = 'metric'): Setup
       hoodForward: 70,
       hoodRise: 10,
     }
-    state.rider = { height: 1720, inseam: 800 }
   } else if (id === 'gravel') {
     state.geometry = {
       seatTubeLength: 550,
@@ -57,7 +63,6 @@ export function fixtureState(id: FixtureId, units: UnitSystem = 'metric'): Setup
       hoodForward: 70,
       hoodRise: 10,
     }
-    state.rider = { height: 1780, inseam: 830 }
   }
   return state
 }

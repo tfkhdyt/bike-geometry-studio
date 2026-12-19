@@ -25,6 +25,7 @@ export interface CompareSide {
   name: string
   saved: SavedSetup
   state: SetupState
+  rider: RiderInputs
   summary: string
   result: GeometryResult
   geometryError: boolean
@@ -41,16 +42,17 @@ export function buildCompareSide(
   id: CompareSideId,
   record: SavedSetupRecord,
   units: UnitSystem,
+  rider: RiderInputs,
 ): CompareSide {
   const state = savedSetupToState(record.setup, units)
-  const riderError = getRiderError(state.rider)
-  const result = solveGeometry(toGeometryParams(state))
+  const riderError = getRiderError(rider)
+  const result = solveGeometry(toGeometryParams(state, rider))
   const errors = [
     ...(result.ok ? [] : result.errors),
     ...(riderError ? [riderError] : []),
   ]
   const model =
-    result.ok && riderError === null ? buildRiderModel(result.geometry, state.rider) : null
+    result.ok && riderError === null ? buildRiderModel(result.geometry, rider) : null
 
   return {
     id,
@@ -58,7 +60,8 @@ export function buildCompareSide(
     name: record.name,
     saved: record.setup,
     state,
-    summary: getSavedSetupSummary(record.setup, units),
+    rider,
+    summary: getSavedSetupSummary(record.setup, units, rider),
     result,
     geometryError: !result.ok,
     model,
@@ -88,9 +91,9 @@ function lerp(a: number, b: number, t: number): number {
 
 /**
  * Builds one interpolated drawing frame between two valid compare sides.
- * Numeric setup inputs, rider height/inseam, resolved saddle position, and
- * wheel diameter all interpolate together. Returns null when the intermediate
- * combination cannot be solved.
+ * Numeric setup inputs, resolved saddle position, and wheel diameter all
+ * interpolate together against the single global rider. Returns null when the
+ * intermediate combination cannot be solved.
  */
 export function buildSwitchFrame(
   sideA: CompareSide,
@@ -120,12 +123,6 @@ export function buildSwitchFrame(
     hoodRise: lerp(stateA.advanced.hoodRise, stateB.advanced.hoodRise, t),
   }
 
-  const rider: RiderInputs = {
-    height: lerp(stateA.rider.height, stateB.rider.height, t),
-    inseam: lerp(stateA.rider.inseam, stateB.rider.inseam, t),
-  }
-  if (getRiderError(rider) !== null) return null
-
   const bikeA = sideA.model.bike
   const bikeB = sideB.model.bike
   const wheelStandard =
@@ -145,6 +142,6 @@ export function buildSwitchFrame(
   const result = solveGeometry(params, { beadSeatDiameter })
   if (!result.ok) return null
 
-  const model = buildRiderModel(result.geometry, rider)
+  const model = buildRiderModel(result.geometry, sideA.rider)
   return { geometry: result.geometry, model }
 }

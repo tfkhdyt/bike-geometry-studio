@@ -1,8 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import {
+  RIDER_STORAGE_KEY,
   createDefaultState,
   hasModifiedSetupValues,
   isDefaultSetup,
+  isValidRider,
+  parseStoredRider,
+  serializeStoredRider,
   type SetupState,
 } from './setup'
 import {
@@ -37,7 +41,7 @@ describe('setup state', () => {
       headsetSpacer: 20,
       crankLength: 172.5,
     })
-    expect(state.rider).toEqual({ height: 1750, inseam: 810 })
+    expect('rider' in state).toBe(false)
     expect(state.advanced).toEqual({
       wheelStandard: '700c',
       tireWidth: 28,
@@ -50,11 +54,11 @@ describe('setup state', () => {
   it('returns independent copies of the baseline setup', () => {
     const first = createDefaultState()
     first.geometry.seatTubeLength = 620
-    first.rider.inseam = 850
+    first.saddleOverride = 700
     first.advanced.tireWidth = 40
     const second = createDefaultState()
     expect(second.geometry.seatTubeLength).toBe(560)
-    expect(second.rider.inseam).toBe(810)
+    expect(second.saddleOverride).toBeNull()
     expect(second.advanced.tireWidth).toBe(28)
   })
 
@@ -67,10 +71,6 @@ describe('setup state', () => {
     const custom = createDefaultState()
     custom.geometry.stemLength = 110
     expect(isDefaultSetup(custom)).toBe(false)
-
-    const differentRider = createDefaultState()
-    differentRider.rider.height = 1800
-    expect(isDefaultSetup(differentRider)).toBe(false)
 
     const differentWheel = createDefaultState()
     differentWheel.advanced.wheelStandard = '650b'
@@ -106,8 +106,10 @@ describe('URL state', () => {
     expect(params.get('stemLength')).toBe('100')
     expect(params.get('spacer')).toBe('20')
     expect(params.get('crank')).toBe('172.5')
-    expect(params.get('height')).toBe('1750')
-    expect(params.get('inseam')).toBe('810')
+    expect(params.get('height')).toBeNull()
+    expect(params.get('inseam')).toBeNull()
+    expect(params.has('height')).toBe(false)
+    expect(params.has('inseam')).toBe(false)
     expect(params.get('wheel')).toBe('700c')
     expect(params.get('tire')).toBe('28')
     expect(params.get('lowerStack')).toBe('0')
@@ -129,7 +131,7 @@ describe('URL state', () => {
     expect(encodeSetupForUrl(createDefaultState())).toBe('')
   })
 
-  it('round-trips custom geometry, assumptions, rider, units, and overrides', () => {
+  it('round-trips custom geometry, assumptions, units, and overrides', () => {
     for (const units of ['metric', 'imperial'] as const) {
       const state = createDefaultState(units)
       state.geometry.seatTubeLength = 540
@@ -152,8 +154,7 @@ describe('URL state', () => {
         hoodForward: 65,
         hoodRise: 15,
       }
-      state.rider = { height: 1780, inseam: 830 }
-      state.saddleOverride = 680
+      state.saddleOverride = 880
       state.saddleForeAftOverride = -12.5
       const decoded = decodeSetupFromSearch(`?${encodeSetupToSearch(state)}`)
       expect(decoded).toEqual(state)
@@ -183,6 +184,7 @@ describe('URL state', () => {
     const decoded = decodeSetupFromSearch(legacy)
     expect(decoded.geometry.frameStack).toBeCloseTo(554.096, 2)
     expect(decoded.geometry.frameReach).toBeCloseTo(390.869, 2)
+    expect('rider' in decoded).toBe(false)
     expect(decoded.advanced).toEqual({
       wheelStandard: '700c',
       tireWidth: 28,
@@ -216,26 +218,25 @@ describe('URL state', () => {
     expect(decoded.units).toBe('metric')
     expect(decoded.saddleOverride).toBeNull()
     expect(decoded.saddleForeAftOverride).toBeNull()
-    expect(decoded.rider.height).toBe(1750)
+    expect('rider' in decoded).toBe(false)
   })
 
-  it('ignores a saddle override above the leg-straight limit', () => {
-    const decoded = decodeSetupFromSearch('?saddleHeight=1000')
-    expect(decoded.saddleOverride).toBeNull()
+  it('accepts any saddle override within field limits', () => {
+    expect(decodeSetupFromSearch('?saddleHeight=1000').saddleOverride).toBe(1000)
+    expect(decodeSetupFromSearch('?saddleHeight=499').saddleOverride).toBeNull()
+    expect(decodeSetupFromSearch('?saddleHeight=1001').saddleOverride).toBeNull()
   })
 
-  it('checks the saddle cap after an invalid rider field falls back', () => {
-    const decoded = decodeSetupFromSearch(
-      '?height=2500&inseam=810&saddleHeight=1000',
-    )
-    expect(decoded.rider).toEqual({ height: 1750, inseam: 810 })
-    expect(decoded.saddleOverride).toBeNull()
+  it('ignores legacy height and inseam query params', () => {
+    const decoded = decodeSetupFromSearch('?height=1600&inseam=800&saddleHeight=1000')
+    expect(decoded.saddleOverride).toBe(1000)
+    expect('rider' in decoded).toBe(false)
   })
 
-  it('keeps valid rider fields when the other rider field is out of range', () => {
+  it('keeps setup params and units while ignoring old rider fields in a share URL', () => {
     const decoded = decodeSetupFromSearch('?seatTube=580&height=1600&inseam=1660&units=imperial')
     expect(decoded.geometry.seatTubeLength).toBe(580)
-    expect(decoded.rider).toEqual({ height: 1600, inseam: 810 })
+    expect('rider' in decoded).toBe(false)
     expect(decoded.units).toBe('imperial')
   })
 
@@ -253,5 +254,28 @@ describe('URL state', () => {
     expect(buildShareUrl(createDefaultState(), base)).toBe(base)
     const custom = stateWith({ units: 'imperial' })
     expect(buildShareUrl(custom, base)).toBe(`${base}?${encodeSetupToSearch(custom)}`)
+  })
+})
+
+describe('global rider storage', () => {
+  it('round-trips valid rider values under a versioned key', () => {
+    expect(RIDER_STORAGE_KEY).toBe('bike-geometry-studio.rider.v1')
+    const raw = serializeStoredRider({ height: 1800, inseam: 850 })
+    expect(raw).not.toBeNull()
+    const parsed = JSON.parse(raw as string) as { v: number; height: number; inseam: number }
+    expect(parsed).toEqual({ v: 1, height: 1800, inseam: 850 })
+    expect(parseStoredRider(raw)).toEqual({ height: 1800, inseam: 850 })
+  })
+
+  it('rejects invalid or wrong-version stored rider values', () => {
+    expect(isValidRider({ height: 1750, inseam: 810 })).toBe(true)
+    expect(isValidRider({ height: 1750, inseam: 1800 })).toBe(false)
+    expect(serializeStoredRider({ height: 1750, inseam: 1800 })).toBeNull()
+    expect(parseStoredRider(null)).toBeNull()
+    expect(parseStoredRider('not json')).toBeNull()
+    expect(parseStoredRider('{"v":2,"height":1750,"inseam":810}')).toBeNull()
+    expect(parseStoredRider('{"v":1,"height":1750,"inseam":1800}')).toBeNull()
+    expect(parseStoredRider('{"v":1,"height":1750,"inseam":"810"}')).toBeNull()
+    expect(parseStoredRider('{"v":1,"height":2500,"inseam":810}')).toBeNull()
   })
 })

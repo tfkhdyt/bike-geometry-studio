@@ -9,8 +9,6 @@ import {
 } from './geometry'
 import {
   createDefaultState,
-  getMaxSaddleHeight,
-  getRiderError,
   isDefaultSetup,
   type SetupState,
 } from './setup'
@@ -77,8 +75,6 @@ export function encodeSetupToSearch(state: SetupState): string {
   for (const { key, field } of GEOMETRY_PARAMS) {
     params.set(key, numberParam(state.geometry[field]))
   }
-  params.set('height', numberParam(state.rider.height))
-  params.set('inseam', numberParam(state.rider.inseam))
 
   params.set('wheel', state.advanced.wheelStandard)
   for (const { key, field } of ADVANCED_PARAMS) {
@@ -151,17 +147,6 @@ export function decodeSetupFromSearch(search: string): SetupState {
     }
   }
 
-  const height = parseLimitedNumber(params, 'height', FIELD_LIMITS.riderHeight)
-  if (height !== null) state.rider.height = height
-  const inseam = parseLimitedNumber(params, 'inseam', FIELD_LIMITS.riderInseam)
-  if (inseam !== null) state.rider.inseam = inseam
-  // Invalid combinations fall back to the default rider before saddle-height
-  // validation uses the rider's leg reach.
-  if (getRiderError(state.rider) !== null) {
-    const defaults = createDefaultState()
-    state.rider = { ...defaults.rider }
-  }
-
   const wheel = params.get('wheel')
   if (isWheelStandardId(wheel)) state.advanced.wheelStandard = wheel
 
@@ -178,12 +163,7 @@ export function decodeSetupFromSearch(search: string): SetupState {
   if (saddleForeAft !== null) state.saddleForeAftOverride = saddleForeAft
 
   const saddleHeight = parseLimitedNumber(params, 'saddleHeight', FIELD_LIMITS.saddleHeight)
-  if (saddleHeight !== null) {
-    const maxSaddleHeight = getMaxSaddleHeight(state)
-    if (saddleHeight <= maxSaddleHeight + 0.01) {
-      state.saddleOverride = Math.min(saddleHeight, maxSaddleHeight)
-    }
-  }
+  if (saddleHeight !== null) state.saddleOverride = saddleHeight
 
   if (params.get('units') === 'imperial') {
     state.units = 'imperial'

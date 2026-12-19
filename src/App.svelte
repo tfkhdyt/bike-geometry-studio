@@ -17,11 +17,16 @@
   } from './lib/geometry'
   import { buildRiderModel, type RiderInputs } from './lib/fit'
   import {
+    BASELINE_RIDER,
+    RIDER_STORAGE_KEY,
+    cloneRider,
     createDefaultState,
     getMaxSaddleHeight,
     getRiderError,
     getTargetSaddleHeight,
     hasModifiedSetupValues,
+    parseStoredRider,
+    serializeStoredRider,
     toGeometryParams,
     type SetupState,
   } from './lib/setup'
@@ -29,14 +34,17 @@
     EDITOR_STATE_STORAGE_KEY,
     LEGACY_COMPARE_STORAGE_KEY,
     LEGACY_SETUPS_STORAGE_KEY,
+    LEGACY_SETUPS_V2_STORAGE_KEY,
     MAX_SETUP_NAME_LENGTH,
     SETUPS_STORAGE_KEY,
     createSetupId,
     getSavedSetupSummary,
-    migrateLegacyCompareSlots,
+    migrateLegacyCompareSlotsData,
     normalizeSetupName,
     parseEditorMeta,
     parseSetups,
+    parseSetupsMigration,
+    resolveSeedRider,
     savedSetupMatchesState,
     savedSetupToState,
     serializeEditorMeta,
@@ -45,6 +53,7 @@
     toSavedSetup,
     updateSavedSetupRecord,
     validateSetupName,
+    type EditorMeta,
     type SavedSetupRecord,
   } from './lib/setups'
   import { decodeSetupFromSearch, encodeSetupForUrl } from './lib/urlState'
@@ -64,49 +73,93 @@
 
   const initialSearch = typeof window !== 'undefined' ? window.location.search : ''
 
-  function loadSavedSetups(): SavedSetupRecord[] {
-    if (typeof window === 'undefined') return []
+  interface InitialEditorData {
+    setups: SavedSetupRecord[]
+    meta: EditorMeta | null
+    rider: RiderInputs
+  }
+
+  function loadInitialEditorData(): InitialEditorData {
+    if (typeof window === 'undefined') {
+      return { setups: [], meta: null, rider: cloneRider(BASELINE_RIDER) }
+    }
+
+    let setups: SavedSetupRecord[] = []
+    let legacyRiders = new Map<string, RiderInputs>()
+    let migratedFromLegacy = false
+
     try {
       const current = window.localStorage.getItem(SETUPS_STORAGE_KEY)
-      if (current !== null) return parseSetups(current, 2)
-
-      let migrated: SavedSetupRecord[] = []
-      const v1 = window.localStorage.getItem(LEGACY_SETUPS_STORAGE_KEY)
-      if (v1 !== null) {
-        migrated = parseSetups(v1, 1)
-        window.localStorage.removeItem(LEGACY_SETUPS_STORAGE_KEY)
-      }
-
-      if (migrated.length === 0) {
-        const legacy = window.localStorage.getItem(LEGACY_COMPARE_STORAGE_KEY)
-        if (legacy !== null) {
-          migrated = migrateLegacyCompareSlots(legacy)
-          window.localStorage.removeItem(LEGACY_COMPARE_STORAGE_KEY)
+      if (current !== null) {
+        setups = parseSetups(current, 3)
+      } else {
+        const v2 = window.localStorage.getItem(LEGACY_SETUPS_V2_STORAGE_KEY)
+        if (v2 !== null) {
+          const parsed = parseSetupsMigration(v2, 2)
+          setups = parsed.records
+          legacyRiders = parsed.legacyRiders
+          migratedFromLegacy = true
+          window.localStorage.removeItem(LEGACY_SETUPS_V2_STORAGE_KEY)
+        } else {
+          const v1 = window.localStorage.getItem(LEGACY_SETUPS_STORAGE_KEY)
+          if (v1 !== null) {
+            const parsed = parseSetupsMigration(v1, 1)
+            setups = parsed.records
+            legacyRiders = parsed.legacyRiders
+            migratedFromLegacy = true
+            window.localStorage.removeItem(LEGACY_SETUPS_STORAGE_KEY)
+          } else {
+            const legacyCompare = window.localStorage.getItem(LEGACY_COMPARE_STORAGE_KEY)
+            if (legacyCompare !== null) {
+              const parsed = migrateLegacyCompareSlotsData(legacyCompare)
+              setups = parsed.records
+              legacyRiders = parsed.legacyRiders
+              migratedFromLegacy = true
+              window.localStorage.removeItem(LEGACY_COMPARE_STORAGE_KEY)
+            }
+          }
+        }
+        if (migratedFromLegacy) {
+          const serialized = serializeSetups(setups)
+          if (serialized) window.localStorage.setItem(SETUPS_STORAGE_KEY, serialized)
         }
       }
-
-      const serialized = serializeSetups(migrated)
-      if (serialized) window.localStorage.setItem(SETUPS_STORAGE_KEY, serialized)
-      return migrated
     } catch {
       // Storage can be blocked in private or embedded contexts.
     }
-    return []
-  }
 
-  function loadEditorMeta() {
-    if (typeof window === 'undefined') return null
+    let meta: EditorMeta | null = null
     try {
-      return parseEditorMeta(window.localStorage.getItem(EDITOR_STATE_STORAGE_KEY))
+      meta = parseEditorMeta(window.localStorage.getItem(EDITOR_STATE_STORAGE_KEY))
     } catch {
-      return null
+      meta = null
     }
+
+    let rider: RiderInputs | null = null
+    try {
+      rider = parseStoredRider(window.localStorage.getItem(RIDER_STORAGE_KEY))
+    } catch {
+      rider = null
+    }
+
+    if (rider === null) {
+      rider = resolveSeedRider(meta?.activeId ?? null, setups, legacyRiders)
+      try {
+        const serialized = serializeStoredRider(rider)
+        if (serialized) window.localStorage.setItem(RIDER_STORAGE_KEY, serialized)
+      } catch {
+        // Storage can be blocked in private or embedded contexts.
+      }
+    }
+
+    return { setups, meta, rider }
   }
 
   type DialogMode = 'save' | 'rename' | 'load' | 'delete' | null
 
-  const initialSetups = loadSavedSetups()
-  const initialMeta = loadEditorMeta()
+  const initialData = loadInitialEditorData()
+  const initialSetups = initialData.setups
+  const initialMeta = initialData.meta
   const initialActiveId =
     initialMeta &&
     initialMeta.search === initialSearch &&
@@ -116,6 +169,8 @@
       : null
 
   let setup: SetupState = $state(decodeSetupFromSearch(initialSearch))
+  let rider: RiderInputs = $state(cloneRider(initialData.rider))
+  let riderPopoverOpen = $state(false)
   let playing = $state(!prefersReducedMotion)
   let cadence = $state(80)
   let crankAngle = $state(0)
@@ -134,12 +189,12 @@
   let copyState = $state<'idle' | 'copied' | 'failed'>('idle')
   let copyTimer: ReturnType<typeof setTimeout> | undefined
 
-  const geometryParams = $derived(toGeometryParams(setup))
+  const geometryParams = $derived(toGeometryParams(setup, rider))
   const geometryResult = $derived(solveGeometry(geometryParams))
-  const riderError = $derived(getRiderError(setup.rider))
+  const riderError = $derived(getRiderError(rider))
   const geometry = $derived(geometryResult.ok ? geometryResult.geometry : null)
   const riderModel = $derived(
-    geometry && riderError === null ? buildRiderModel(geometry, setup.rider) : null,
+    geometry && riderError === null ? buildRiderModel(geometry, rider) : null,
   )
   const errors = $derived([
     ...(geometryResult.ok ? [] : geometryResult.errors),
@@ -164,8 +219,8 @@
   )
   const setupSummary = $derived(
     activeSaved
-      ? getSavedSetupSummary(activeSaved.setup, setup.units)
-      : 'Custom geometry and rider values, not saved yet.',
+      ? getSavedSetupSummary(activeSaved.setup, setup.units, rider)
+      : 'Custom setup values, not saved yet.',
   )
   const comparePicksValid = $derived(
     comparePickA !== '' &&
@@ -175,21 +230,33 @@
       savedSetups.some((record) => record.id === comparePickB),
   )
 
-  const maxSaddleHeight = $derived(getMaxSaddleHeight(setup))
-  const targetSaddle = $derived(getTargetSaddleHeight(setup))
+  const maxSaddleHeight = $derived(getMaxSaddleHeight(setup, rider))
+  const targetSaddle = $derived(getTargetSaddleHeight(setup, rider))
   const targetSaddleForeAft = $derived(geometryParams.saddleForeAft)
   const saddleOverrideActive = $derived(setup.saddleOverride !== null)
   const saddleForeAftOverrideActive = $derived(setup.saddleForeAftOverride !== null)
+  const saddleOverrideClamped = $derived(
+    setup.saddleOverride !== null && setup.saddleOverride > maxSaddleHeight + 1e-9,
+  )
+  const saddleHeightHint = $derived.by(() => {
+    if (setup.saddleOverride !== null && saddleOverrideClamped) {
+      return `Saved override ${formatFitLength(setup.saddleOverride, setup.units)} is clamped to this rider's max (${formatFitLength(maxSaddleHeight, setup.units)})`
+    }
+    if (setup.saddleOverride !== null) {
+      return `Manual; auto follows ${formatRiderInseam(rider.inseam, setup.units)} inseam`
+    }
+    return 'Saddle top to BB center; follows inseam at heel on 6 o’clock pedal'
+  })
   // Display crank angle clockwise from forward (0 forward, 90 bottom, 180 back, 270 top).
   const crankDisplay = $derived(
     Math.min(359, Math.floor((((-crankAngle % 360) + 360) % 360)))
   )
 
-  const riderSummary = $derived(
-    `${formatRiderHeight(setup.rider.height, setup.units)} rider · ${formatRiderInseam(setup.rider.inseam, setup.units)} inseam`,
+  const riderControlSummary = $derived(
+    `${formatRiderHeight(rider.height, setup.units)} / ${formatRiderInseam(rider.inseam, setup.units)}`,
   )
   const heightHint = $derived(
-    setup.units === 'imperial' ? formatFeetInches(setup.rider.height) : null,
+    setup.units === 'imperial' ? formatFeetInches(rider.height) : null,
   )
 
   const derivedItems = $derived(
@@ -228,7 +295,7 @@
     copyState === 'copied' ? 'Copied' : copyState === 'failed' ? 'Copy failed' : 'Copy link',
   )
 
-  const canSaveCurrent = $derived(geometry !== null && riderModel !== null && errors.length === 0)
+  const canSaveCurrent = $derived(geometryResult.ok)
 
   // Forward pedaling turns the crank clockwise in math coordinates, so the math
   // angle decreases as the animation plays.
@@ -282,8 +349,13 @@
   })
 
   $effect(() => {
-    if (setup.saddleOverride !== null && setup.saddleOverride > maxSaddleHeight) {
-      setup.saddleOverride = maxSaddleHeight
+    const candidate = { height: rider.height, inseam: rider.inseam }
+    const raw = serializeStoredRider(candidate)
+    if (raw === null) return
+    try {
+      window.localStorage.setItem(RIDER_STORAGE_KEY, raw)
+    } catch {
+      // Storage can be blocked in private or embedded contexts.
     }
   })
 
@@ -299,6 +371,25 @@
     'a[href]',
     '[tabindex]:not([tabindex="-1"])',
   ].join(',')
+
+  function clickOutside(node: HTMLElement) {
+    function handleClick(event: MouseEvent) {
+      if (
+        riderPopoverOpen &&
+        event.target instanceof Node &&
+        !node.contains(event.target)
+      ) {
+        riderPopoverOpen = false
+      }
+    }
+
+    document.addEventListener('click', handleClick)
+    return {
+      destroy() {
+        document.removeEventListener('click', handleClick)
+      },
+    }
+  }
 
   function modalDialog(node: HTMLElement) {
     const previousFocus =
@@ -350,7 +441,7 @@
   }
 
   function setRider(field: keyof RiderInputs, value: number): void {
-    setup.rider[field] = value
+    rider[field] = value
   }
 
   function setAdvanced(field: AdvancedNumericField, value: number): void {
@@ -606,6 +697,8 @@
       closeDialog()
     } else if (compareChooserOpen) {
       compareChooserOpen = false
+    } else if (riderPopoverOpen) {
+      riderPopoverOpen = false
     }
   }
 
@@ -689,6 +782,71 @@
           onclick={() => setUnits('imperial')}>Imperial</button
         >
       </div>
+      <div class="rider-control" use:clickOutside>
+        <button
+          type="button"
+          class="btn btn-quiet rider-toggle"
+          class:has-error={riderError !== null}
+          aria-expanded={riderPopoverOpen}
+          aria-haspopup="dialog"
+          aria-controls="rider-popover"
+          title="Edit global rider height and inseam"
+          onclick={() => (riderPopoverOpen = !riderPopoverOpen)}
+        >
+          <Icon name="rider" size={16} />
+          <span class="rider-toggle-label">Rider</span>
+          <span class="rider-toggle-value">{riderControlSummary}</span>
+          {#if riderError}
+            <span class="rider-toggle-warning" aria-label="Rider settings have an error">
+              <Icon name="warning" size={14} />
+            </span>
+          {/if}
+        </button>
+        {#if riderPopoverOpen}
+          <div
+            id="rider-popover"
+            class="rider-popover"
+            role="dialog"
+            aria-label="Rider settings"
+          >
+            <div class="rider-popover-head">
+              <div>
+                <p class="eyebrow">Global rider</p>
+                <p class="rider-popover-copy">Used across all setups and comparisons.</p>
+              </div>
+              <button
+                type="button"
+                class="rider-close"
+                aria-label="Close rider settings"
+                onclick={() => (riderPopoverOpen = false)}
+              >
+                <Icon name="close" size={13} />
+              </button>
+            </div>
+            <InputField
+              id="rider-height"
+              label="Rider height"
+              value={rider.height}
+              {...FIELD_LIMITS.riderHeight}
+              kind="rider"
+              units={setup.units}
+              hint={heightHint}
+              onchange={(value) => setRider('height', value)}
+            />
+            <InputField
+              id="rider-inseam"
+              label="Inseam length"
+              value={rider.inseam}
+              {...FIELD_LIMITS.riderInseam}
+              kind="rider"
+              units={setup.units}
+              error={riderError}
+              hint="Sets default saddle height from the heel on the 6 o’clock pedal"
+              onchange={(value) => setRider('inseam', value)}
+            />
+          </div>
+        {/if}
+      </div>
       {#if !activeCompare}
         <button type="button" class="btn btn-quiet" onclick={copyLink}>
           <Icon name={copyState === 'copied' ? 'check' : 'copy'} size={16} />
@@ -707,6 +865,7 @@
       <CompareView
         setups={activeCompare}
         units={setup.units}
+        {rider}
         {crankAngle}
         {crankDisplay}
         {playing}
@@ -839,7 +998,7 @@
               </h2>
               <p class="dialog-copy">
                 {dialogMode === 'save'
-                  ? 'Save the current geometry, assumptions, and rider as a new setup.'
+                  ? 'Save the current geometry and assumptions as a new setup.'
                   : 'Change the name of the picked saved setup.'}
               </p>
             </div>
@@ -1118,31 +1277,6 @@
           />
         </section>
 
-        <section class="control-group">
-          <h2 class="group-title">Rider</h2>
-          <InputField
-            id="rider-height"
-            label="Rider height"
-            value={setup.rider.height}
-            {...FIELD_LIMITS.riderHeight}
-            kind="rider"
-            units={setup.units}
-            hint={heightHint}
-            onchange={(value) => setRider('height', value)}
-          />
-          <InputField
-            id="rider-inseam"
-            label="Inseam length"
-            value={setup.rider.inseam}
-            {...FIELD_LIMITS.riderInseam}
-            kind="rider"
-            units={setup.units}
-            error={riderError}
-            hint="Sets default saddle height from the heel on the 6 o’clock pedal"
-            onchange={(value) => setRider('inseam', value)}
-          />
-        </section>
-
         <details class="advanced">
           <summary>
             <span class="advanced-title">
@@ -1217,11 +1351,7 @@
               badge={saddleOverrideActive ? 'Override' : 'Auto'}
               actionLabel={saddleOverrideActive ? 'Auto (inseam)' : null}
               onaction={resetSaddleToInseam}
-              hint={
-                saddleOverrideActive
-                  ? `Manual; auto follows ${formatRiderInseam(setup.rider.inseam, setup.units)} inseam`
-                  : 'Saddle top to BB center; follows inseam at heel on 6 o’clock pedal'
-              }
+              hint={saddleHeightHint}
               onchange={setSaddleOverride}
             />
             <InputField
@@ -1276,7 +1406,6 @@
               <h1 class="stage-name">{setupTitle}</h1>
             </div>
             <div class="stage-meta">
-              <span class="rider-facts">{riderSummary}</span>
               <button
                 type="button"
                 class="toggle-btn"
