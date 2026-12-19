@@ -1527,6 +1527,13 @@ a {
   fill: var(--ink);
 }
 
+.saddle-highlight {
+  fill: none;
+  stroke: rgba(250, 246, 237, 0.28);
+  stroke-width: 3.2;
+  stroke-linecap: round;
+}
+
 .saddle-clamp {
   fill: var(--paper-raised);
   stroke: var(--ink);
@@ -1550,8 +1557,9 @@ a {
 .bar-hood {
   fill: none;
   stroke: var(--ink);
-  stroke-width: 25;
+  stroke-width: 24;
   stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
 .bar-lever {

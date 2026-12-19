@@ -267,16 +267,34 @@
     const B = g.barClamp
     const f = g.params.hoodForward
     const hoodRise = g.params.hoodRise
+    const hood = g.hood
     const topBend: Vec2 = {
-      x: B.x + Math.max(12, f - 34),
-      y: B.y + hoodRise - 10,
+      x: B.x + Math.max(14, f * 0.48),
+      y: Math.max(B.y - 2, B.y + hoodRise - 10),
     }
-    const dropEnd: Vec2 = { x: topBend.x + 26, y: topBend.y - 108 }
-    const dropPath = `M ${xy(B)} L ${xy(topBend)} C ${xy(add(topBend, 55, 5))} ${xy(add(topBend, 80, -44))} ${xy(dropEnd)}`
-    const hoodA = add(topBend, 3, 1)
-    const hoodB = g.hood
-    const leverTip: Vec2 = { x: g.hood.x + 16, y: g.hood.y - 78 }
-    const leverPath = `M ${xy(add(g.hood, 0, -4))} C ${xy(add(g.hood, 27, -24))} ${xy(add(leverTip, 5, 26))} ${xy(leverTip)}`
+    const hoodGap = hood.x - topBend.x
+    const dropEndX = Math.max(B.x + 6, hood.x - 42)
+    const dropEndRelX = dropEndX - topBend.x
+    const bend = (dx: number, dy: number): Vec2 => add(topBend, dx, dy)
+    const dropEnd = bend(dropEndRelX, -112)
+    const dropPath = [
+      `M ${xy(B)}`,
+      `L ${xy(topBend)}`,
+      `C ${xy(bend(hoodGap * 0.35, 1))} ${xy(bend(hoodGap + 4, -10))} ${xy(bend(hoodGap + 2, -38))}`,
+      `C ${xy(bend(hoodGap + 4, -58))} ${xy(bend(hoodGap, -74))} ${xy(bend(hoodGap - 3, -82))}`,
+      `C ${xy(bend(hoodGap - 3, -100))} ${xy(bend(dropEndRelX + 22, -118))} ${xy(dropEnd)}`,
+    ].join(' ')
+    const hoodA = add(topBend, 4, 2)
+    const hoodB = add(hood, 12, 1)
+    const hoodPath = [
+      `M ${xy(hoodA)}`,
+      `C ${xy(bend(hoodGap * 0.45, 3))} ${xy(add(hood, -4, 7))} ${xy(hoodB)}`,
+    ].join(' ')
+    const leverPath = [
+      `M ${xy(add(hood, 10, -6))}`,
+      `C ${xy(add(hood, 34, -24))} ${xy(add(hood, 36, -58))} ${xy(add(hood, 22, -80))}`,
+      `Q ${xy(add(hood, 20, -88))} ${xy(add(hood, 14, -92))}`,
+    ].join(' ')
 
     const fd = g.forkDownDirection
     const fn = g.forkOffsetDirection
@@ -290,25 +308,25 @@
     const forkPath = `M ${xy(f0)} C ${xy(f1)} ${xy(f2)} ${xy(g.frontAxle)}`
 
     const S = g.saddleTop
-    const tail: Vec2 = { x: S.x - 146, y: S.y - 12 }
-    const topRear: Vec2 = { x: S.x - 70, y: S.y }
-    const topFront: Vec2 = { x: S.x + 95, y: S.y - 1 }
-    const nose: Vec2 = { x: S.x + 152, y: S.y - 14 }
-    const underFront: Vec2 = { x: S.x + 88, y: S.y - 27 }
-    const underMid: Vec2 = { x: S.x, y: S.y - 30 }
-    const underRear: Vec2 = { x: S.x - 95, y: S.y - 27 }
-    const rearLow: Vec2 = { x: S.x - 136, y: S.y - 22 }
+    const sp = (dx: number, dy: number): Vec2 => add(S, dx, dy)
     const saddlePath = [
-      `M ${xy(tail)}`,
-      `Q ${xy({ x: tail.x + 25, y: tail.y + 16 })} ${xy(topRear)}`,
-      `C ${xy({ x: topRear.x + 50, y: topRear.y + 3 })} ${xy({ x: topFront.x - 45, y: topFront.y + 2 })} ${xy(topFront)}`,
-      `Q ${xy({ x: topFront.x + 30, y: topFront.y - 1 })} ${xy(nose)}`,
-      `Q ${xy({ x: nose.x - 8, y: nose.y - 10 })} ${xy(underFront)}`,
-      `C ${xy({ x: underFront.x - 30, y: underFront.y - 4 })} ${xy({ x: underMid.x + 25, y: underMid.y })} ${xy(underMid)}`,
-      `C ${xy({ x: underMid.x - 25, y: underMid.y })} ${xy({ x: underRear.x + 20, y: underRear.y })} ${xy(underRear)}`,
-      `Q ${xy({ x: underRear.x - 22, y: underRear.y + 2 })} ${xy(rearLow)}`,
-      `Q ${xy({ x: rearLow.x - 10, y: rearLow.y - 6 })} ${xy(tail)}`,
+      `M ${xy(sp(-150, -22))}`,
+      `C ${xy(sp(-156, -15))} ${xy(sp(-149, -7))} ${xy(sp(-134, -2))}`,
+      `C ${xy(sp(-112, 0))} ${xy(sp(-80, 0))} ${xy(sp(-48, 0))}`,
+      `C ${xy(sp(4, 0))} ${xy(sp(62, -1))} ${xy(sp(104, -4))}`,
+      `C ${xy(sp(128, -6))} ${xy(sp(146, -11))} ${xy(sp(154, -20))}`,
+      `C ${xy(sp(159, -27))} ${xy(sp(153, -34))} ${xy(sp(140, -35))}`,
+      `C ${xy(sp(120, -36))} ${xy(sp(96, -36))} ${xy(sp(74, -34))}`,
+      `C ${xy(sp(60, -32))} ${xy(sp(48, -28))} ${xy(sp(30, -28))}`,
+      `C ${xy(sp(10, -28))} ${xy(sp(-4, -32))} ${xy(sp(-20, -35))}`,
+      `C ${xy(sp(-44, -36))} ${xy(sp(-70, -36))} ${xy(sp(-92, -36))}`,
+      `C ${xy(sp(-120, -37))} ${xy(sp(-141, -32))} ${xy(sp(-150, -22))}`,
       'Z',
+    ].join(' ')
+    const saddleHighlightPath = [
+      `M ${xy(sp(-126, -8))}`,
+      `C ${xy(sp(-94, -5))} ${xy(sp(48, -6))} ${xy(sp(94, -9))}`,
+      `C ${xy(sp(118, -10))} ${xy(sp(136, -14))} ${xy(sp(147, -21))}`,
     ].join(' ')
 
     const spacerTicks: Array<[Vec2, Vec2]> = []
@@ -346,11 +364,11 @@
 
     return {
       dropPath,
-      hoodA,
-      hoodB,
+      hoodPath,
       leverPath,
       forkPath,
       saddlePath,
+      saddleHighlightPath,
       spacerTicks,
       spiderArms,
       helmetPath,
@@ -605,13 +623,14 @@
 
   <!-- Seatpost and saddle -->
   {@render seg(g.seatTubeTop, g.seatpostClamp, 'frame-seatpost')}
-  <path class="saddle-shape" d={bikeDetails.saddlePath} />
   <circle
     class="saddle-clamp"
     cx={round(g.seatpostClamp.x)}
     cy={round(-g.seatpostClamp.y)}
     r="9"
   />
+  <path class="saddle-shape" d={bikeDetails.saddlePath} />
+  <path class="saddle-highlight" d={bikeDetails.saddleHighlightPath} />
 
   <!-- Spacers, stem, and drop bar -->
   {#if g.params.headsetSpacer > 0}
@@ -622,7 +641,7 @@
   {/each}
   {@render seg(g.stemClamp, g.barClamp, 'frame-stem')}
   <path class="bar-curve" d={bikeDetails.dropPath} />
-  {@render seg(bikeDetails.hoodA, bikeDetails.hoodB, 'bar-hood')}
+  <path class="bar-hood" d={bikeDetails.hoodPath} />
   <path class="bar-lever" d={bikeDetails.leverPath} />
   <circle
     class="clamp-dot"
