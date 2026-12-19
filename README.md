@@ -15,12 +15,24 @@ Other scripts:
 
 ```bash
 pnpm test        # Vitest unit and component tests
-pnpm run check   # svelte-check and TypeScript for Vite config
-pnpm run build   # static output in dist/
-pnpm run preview # preview the production build
+pnpm run check   # svelte-check and TypeScript for config files
+pnpm run build   # build Cloudflare Build Output in .cloudflare/output/
+pnpm run preview # preview the production build in the Workers runtime
+pnpm run deploy  # build and deploy to Cloudflare Workers
 ```
 
-The production build uses relative asset paths, so `dist/` works from any static host path.
+The production build uses relative asset paths, so the built HTML and client assets work from any static host path.
+
+### Deploy to Cloudflare
+
+The project uses the Cloudflare Vite plugin. `cloudflare.config.ts` configures an assets-only Worker with a single-page application fallback.
+
+```bash
+pnpm exec cf auth login # once per machine
+pnpm run deploy
+```
+
+The deploy script runs `cf deploy`, which builds the app and deploys the Worker named `bike-geometry-studio`. To check the build and deployment output without publishing it, run `pnpm exec cf deploy --dry-run`. You do not need to sign in for a dry run.
 
 ## Features
 
