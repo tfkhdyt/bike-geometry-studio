@@ -529,6 +529,11 @@
     closeDialog()
   }
 
+  function revertActiveSetup(): void {
+    if (!activeSaved || !hasUnsavedChanges) return
+    setup = savedSetupToState(activeSaved.setup, setup.units)
+  }
+
   function openRenameDialog(): void {
     const record = selectedSaved
     if (!record) return
@@ -892,6 +897,20 @@
           <p class="setups-note">{setupSummary}</p>
         </div>
         <div class="setups-actions">
+          <button
+            type="button"
+            class="setup-action-btn"
+            disabled={!activeSaved || !hasUnsavedChanges}
+            title={!activeSaved
+              ? 'Load or save a setup first'
+              : !hasUnsavedChanges
+                ? 'No unsaved changes to revert'
+                : `Discard unsaved changes and restore saved setup ${activeSaved.name}`}
+            onclick={revertActiveSetup}
+          >
+            <Icon name="reset" size={14} />
+            <span>Revert changes</span>
+          </button>
           <button
             type="button"
             class="setup-action-btn"

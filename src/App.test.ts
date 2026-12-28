@@ -97,6 +97,32 @@ describe('App setup and dialog flows', () => {
     expect(screen.queryByText('Unsaved changes')).toBeNull()
   })
 
+  it('reverts unsaved changes back to the active saved setup and keeps display units', async () => {
+    render(App)
+    await saveAs('Road fit')
+
+    const revertButton = screen.getByRole('button', { name: 'Revert changes' })
+    expect((revertButton as HTMLButtonElement).disabled).toBe(true)
+
+    const stemLength = screen.getByLabelText('Stem length') as HTMLInputElement
+    await fireEvent.input(stemLength, { target: { value: '110' } })
+    await fireEvent.blur(stemLength)
+    await tick()
+    expect(screen.getByText('Unsaved changes')).toBeTruthy()
+    expect((revertButton as HTMLButtonElement).disabled).toBe(false)
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Imperial' }))
+    await tick()
+    await fireEvent.click(revertButton)
+    await tick()
+    expect(screen.queryByText('Unsaved changes')).toBeNull()
+    expect((screen.getByLabelText('Stem length') as HTMLInputElement).value).toBe('3.94')
+    expect(screen.getByRole('button', { name: 'Imperial' }).getAttribute('aria-pressed')).toBe(
+      'true',
+    )
+    expect((revertButton as HTMLButtonElement).disabled).toBe(true)
+  })
+
   it('keeps display units on Reset and confirms before Load discards an unnamed setup', async () => {
     render(App)
     await saveAs('Saved A')

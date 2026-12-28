@@ -1,9 +1,11 @@
 <script lang="ts">
   import { onDestroy } from 'svelte'
   import BikeCanvas from './BikeCanvas.svelte'
+  import DifferenceOverlay from './DifferenceOverlay.svelte'
   import Icon from './Icon.svelte'
   import PlaybackToolbar from './PlaybackToolbar.svelte'
   import {
+    DIFFERENCE_MAGNIFICATION,
     buildCompareSide,
     buildSwitchFrame,
     type CompareSide,
@@ -81,6 +83,8 @@
   let previewMode = $state<PreviewMode>('side-by-side')
   let switchSideId = $state<CompareSideId>('A')
   let morphPreview = $state.raw<SwitchFrame | null>(null)
+  let emphasizeDifferences = $state(true)
+  let switchSequence = $state(0)
   let switchT = 0
   let morphFrame: number | undefined
 
@@ -92,6 +96,7 @@
   }
 
   const switchFrame = $derived(morphPreview ?? frameForSide(activeSide))
+  const ghostFrame = $derived(frameForSide(otherSide))
 
   function cancelMorph(): void {
     if (morphFrame !== undefined) {
@@ -147,6 +152,7 @@
     if (!switchPreviewAvailable) return
     const nextId: CompareSideId = switchSideId === 'A' ? 'B' : 'A'
     switchSideId = nextId
+    switchSequence += 1
     animateMorph(switchT, nextId === 'B' ? 1 : 0)
   }
 
@@ -347,8 +353,10 @@
           Both drawings share the same crank angle. Tables use {units === 'metric' ? 'metric' : 'imperial'}
           display units; delta is B minus A.
         {:else}
-          Use Switch to morph between setups. Tables use {units === 'metric' ? 'metric' : 'imperial'}
-          display units; delta is B minus A.
+          Use Switch to morph between setups. {emphasizeDifferences
+            ? `Arrows are magnified ${DIFFERENCE_MAGNIFICATION}× and labels show true distances.`
+            : ''}
+          Tables use {units === 'metric' ? 'metric' : 'imperial'} display units; delta is B minus A.
         {/if}
       </p>
     </div>
@@ -469,6 +477,22 @@
           </button>
           <button
             type="button"
+            class="toggle-btn switch-emphasis-btn"
+            class:active={emphasizeDifferences}
+            aria-pressed={emphasizeDifferences}
+            title={emphasizeDifferences
+              ? 'Hide the other setup ghost and magnified difference arrows'
+              : 'Show the other setup ghost and magnified difference arrows'}
+            onclick={() => {
+              emphasizeDifferences = !emphasizeDifferences
+              switchSequence += 1
+            }}
+          >
+            <Icon name="magnify" size={14} />
+            <span>Emphasize changes</span>
+          </button>
+          <button
+            type="button"
             class="side-btn"
             aria-label={`Edit setup ${activeSide.id}`}
             onclick={() => onEdit(activeSide.id)}
@@ -482,6 +506,18 @@
           <span>{activeSide.id} / {activeSide.name} / side elevation</span>
           <span>{units === 'metric' ? 'Units / mm' : 'Units / in'}</span>
         </div>
+        {#if emphasizeDifferences && ghostFrame}
+          <div class="switch-ghost" aria-hidden="true">
+            <BikeCanvas
+              geometry={ghostFrame.geometry}
+              model={ghostFrame.model}
+              {crankAngle}
+              showCallouts={false}
+              {units}
+              anchorGround
+            />
+          </div>
+        {/if}
         {#if switchFrame}
           <BikeCanvas
             geometry={switchFrame.geometry}
@@ -501,6 +537,17 @@
               {/each}
               <p class="error-hint">Switch back to Side by side to inspect each setup.</p>
             </div>
+          </div>
+        {/if}
+        {#if emphasizeDifferences}
+          {#key switchSequence}
+            <DifferenceOverlay {sideA} {sideB} {units} />
+          {/key}
+          <div class="difference-legend" aria-hidden="true">
+            <span>A → B</span>
+            <span>Ghost = other setup</span>
+            <span>Arrows ×{DIFFERENCE_MAGNIFICATION}</span>
+            <span>Labels = true distance</span>
           </div>
         {/if}
       </div>

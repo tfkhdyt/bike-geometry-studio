@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   buildCompareSide,
+  buildDifferenceAnchors,
   buildSwitchFrame,
   type CompareSide,
 } from './compare'
@@ -126,5 +127,55 @@ describe('switch preview frames', () => {
     const sideA = buildCompareSide('A', recordFor('road-id', 'Road fit', 'road'), 'metric', GLOBAL_RIDER)
     const sideB = buildCompareSide('B', bad, 'metric', GLOBAL_RIDER)
     expect(buildSwitchFrame(sideA, sideB, 0.5)).toBeNull()
+  })
+})
+
+describe('switch preview difference anchors', () => {
+  it('reports a 25 mm reach change at the head tube and hood', () => {
+    const longer = recordFor('longer-id', 'Longer reach', 'road')
+    longer.setup.geometry.frameReach += 25
+    const sideA = buildCompareSide('A', recordFor('road-id', 'Road fit', 'road'), 'metric', GLOBAL_RIDER)
+    const sideB = buildCompareSide('B', longer, 'metric', GLOBAL_RIDER)
+
+    const anchors = buildDifferenceAnchors(sideA, sideB)
+    expect(anchors.map((anchor) => anchor.id)).toEqual(['headTube', 'hood'])
+    for (const anchor of anchors) {
+      expect(anchor.dx).toBeCloseTo(25, 6)
+      expect(anchor.dy).toBeCloseTo(0, 6)
+      expect(anchor.distance).toBeCloseTo(25, 6)
+    }
+
+    const headTube = anchors[0]
+    expect(headTube.a.y).toBeCloseTo(
+      sideA.model!.bike.headTubeTop.y - sideA.model!.bike.groundY,
+      6,
+    )
+    expect(headTube.b.y).toBeCloseTo(
+      sideB.model!.bike.headTubeTop.y - sideB.model!.bike.groundY,
+      6,
+    )
+  })
+
+  it('measures movement from the shared ground line when the wheel radius changes', () => {
+    const wider = recordFor('wider-id', 'Wider tires', 'road')
+    wider.setup.advanced.tireWidth += 25
+    const sideA = buildCompareSide('A', recordFor('road-id', 'Road fit', 'road'), 'metric', GLOBAL_RIDER)
+    const sideB = buildCompareSide('B', wider, 'metric', GLOBAL_RIDER)
+
+    const anchors = buildDifferenceAnchors(sideA, sideB)
+    expect(anchors.length).toBeGreaterThan(0)
+    for (const anchor of anchors) {
+      expect(anchor.dx).toBeCloseTo(0, 6)
+      expect(anchor.dy).toBeCloseTo(25, 6)
+      expect(anchor.distance).toBeCloseTo(25, 6)
+    }
+  })
+
+  it('returns no anchors when either side cannot be solved', () => {
+    const bad = recordFor('bad-id', 'Impossible', 'road')
+    bad.setup.geometry.frameReach = 500
+    const sideA = buildCompareSide('A', recordFor('road-id', 'Road fit', 'road'), 'metric', GLOBAL_RIDER)
+    const sideB = buildCompareSide('B', bad, 'metric', GLOBAL_RIDER)
+    expect(buildDifferenceAnchors(sideA, sideB)).toEqual([])
   })
 })

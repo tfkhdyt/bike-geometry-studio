@@ -2089,6 +2089,7 @@ a {
   *::after {
     transition-duration: 0.01ms !important;
     animation-duration: 0.01ms !important;
+    animation-delay: 0.01ms !important;
     animation-iteration-count: 1 !important;
   }
 }
@@ -2392,6 +2393,139 @@ a {
      box on purpose, so editor and compare drawings share one pixel scale at
      every breakpoint. */
   border-bottom: 1px solid transparent;
+}
+
+.switch-ghost {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  opacity: 0.24;
+}
+
+.difference-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+}
+
+.difference-anchor-start {
+  fill: var(--paper-raised);
+  stroke: var(--accent);
+  stroke-width: 6;
+  stroke-dasharray: 9 7;
+  animation: difference-fade-in 180ms ease-out both;
+}
+
+.difference-anchor-end {
+  fill: var(--accent);
+  stroke: var(--paper-raised);
+  stroke-width: 5;
+  paint-order: stroke;
+  animation: difference-fade-in 180ms ease-out both;
+}
+
+.difference-arrow-halo,
+.difference-arrow {
+  fill: none;
+  stroke-linecap: round;
+  stroke-dasharray: 600;
+  stroke-dashoffset: 600;
+  animation: difference-arrow-draw 520ms ease-out both;
+}
+
+.difference-arrow-halo {
+  stroke: #f7f2e8;
+  stroke-width: 19;
+  opacity: 0.92;
+}
+
+.difference-arrow {
+  stroke: var(--accent);
+  stroke-width: 8;
+}
+
+.difference-arrow-head {
+  fill: var(--accent);
+  stroke: #f7f2e8;
+  stroke-width: 5;
+  stroke-linejoin: round;
+  paint-order: stroke;
+  opacity: 0;
+  animation: difference-fade-in 200ms ease-out 320ms both;
+}
+
+.difference-label {
+  opacity: 0;
+  animation: difference-fade-in 260ms ease-out 280ms both;
+}
+
+.difference-label-bg {
+  fill: var(--ink);
+}
+
+.difference-label-stripe {
+  fill: var(--accent-bright);
+}
+
+.difference-label-name {
+  font-family: var(--font-mono);
+  font-size: 21px;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  fill: var(--paper);
+}
+
+.difference-label-value {
+  font-family: var(--font-mono);
+  font-size: 32px;
+  font-weight: 600;
+  fill: var(--paper-raised);
+}
+
+.switch-emphasis-btn {
+  padding: 7px 11px;
+  font-size: 11.5px;
+}
+
+.difference-legend {
+  position: absolute;
+  top: 34px;
+  left: 16px;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px 10px;
+  max-width: calc(100% - 32px);
+  padding: 5px 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: rgba(250, 246, 237, 0.9);
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 500;
+  letter-spacing: 0.09em;
+  line-height: 1.2;
+  text-transform: uppercase;
+  color: var(--ink-soft);
+  pointer-events: none;
+}
+
+@keyframes difference-arrow-draw {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes difference-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
 }
 
 .compare-playback .toolbar {

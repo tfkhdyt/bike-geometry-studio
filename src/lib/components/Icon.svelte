@@ -10,6 +10,7 @@
     | 'ruler'
     | 'chevron'
     | 'compare'
+    | 'magnify'
     | 'close'
     | 'save'
     | 'arrowRight'
@@ -67,6 +68,9 @@
   {:else if name === 'compare'}
     <rect x="3.5" y="5" width="7" height="14" rx="1.6" />
     <rect x="13.5" y="5" width="7" height="14" rx="1.6" />
+  {:else if name === 'magnify'}
+    <circle cx="10.5" cy="10.5" r="6.5" />
+    <path d="m15.5 15.5 4.5 4.5M10.5 7.6v5.8M7.6 10.5h5.8" />
   {:else if name === 'close'}
     <path d="M6.5 6.5 17.5 17.5M17.5 6.5 6.5 17.5" />
   {:else if name === 'save'}

@@ -5,6 +5,7 @@ import {
   type FrameGeometry,
   type GeometryParams,
   type GeometryResult,
+  type Vec2,
 } from './geometry'
 import { buildRiderModel, type RiderInputs, type RiderModel } from './fit'
 import { getRiderError, toGeometryParams, type SetupState } from './setup'
@@ -36,6 +37,81 @@ export interface CompareSide {
 export interface SwitchFrame {
   geometry: BikeGeometry
   model: RiderModel
+}
+
+/** Switch preview difference arrows are drawn at this size multiplier. */
+export const DIFFERENCE_MAGNIFICATION = 4
+
+/** Only anchors that move at least this many millimetres get a difference marker. */
+export const DIFFERENCE_MIN_MM = 0.5
+
+export type DifferenceAnchorId =
+  | 'headTube'
+  | 'hood'
+  | 'seatTube'
+  | 'saddle'
+  | 'bb'
+  | 'frontAxle'
+  | 'rearAxle'
+
+export interface DifferenceAnchor {
+  id: DifferenceAnchorId
+  label: string
+  /** Setup A point with y measured from the ground line. */
+  a: Vec2
+  /** Setup B point with y measured from the ground line. */
+  b: Vec2
+  /** Signed B minus A in millimetres. */
+  dx: number
+  dy: number
+  /** Straight-line distance between the two points in millimetres. */
+  distance: number
+}
+
+interface DifferenceAnchorSpec {
+  id: DifferenceAnchorId
+  label: string
+  point: (bike: BikeGeometry) => Vec2
+}
+
+const DIFFERENCE_ANCHOR_SPECS: readonly DifferenceAnchorSpec[] = [
+  { id: 'headTube', label: 'Head tube', point: (bike) => bike.headTubeTop },
+  { id: 'hood', label: 'Hood', point: (bike) => bike.hood },
+  { id: 'seatTube', label: 'Seat tube', point: (bike) => bike.seatTubeTop },
+  { id: 'saddle', label: 'Saddle', point: (bike) => bike.saddleTop },
+  { id: 'bb', label: 'BB', point: (bike) => bike.bb },
+  { id: 'frontAxle', label: 'Front axle', point: (bike) => bike.frontAxle },
+  { id: 'rearAxle', label: 'Rear axle', point: (bike) => bike.rearAxle },
+]
+
+function groundRelative(point: Vec2, bike: BikeGeometry): Vec2 {
+  return { x: point.x, y: point.y - bike.groundY }
+}
+
+/**
+ * Returns the tracked bike points that move between two drawable compare
+ * sides. Points use ground-relative coordinates so the result matches the
+ * shared ground anchor in comparison drawings.
+ */
+export function buildDifferenceAnchors(
+  sideA: CompareSide,
+  sideB: CompareSide,
+): DifferenceAnchor[] {
+  if (!sideA.model || !sideB.model) return []
+  const bikeA = sideA.model.bike
+  const bikeB = sideB.model.bike
+
+  const anchors: DifferenceAnchor[] = []
+  for (const spec of DIFFERENCE_ANCHOR_SPECS) {
+    const a = groundRelative(spec.point(bikeA), bikeA)
+    const b = groundRelative(spec.point(bikeB), bikeB)
+    const dx = b.x - a.x
+    const dy = b.y - a.y
+    const distance = Math.hypot(dx, dy)
+    if (distance < DIFFERENCE_MIN_MM) continue
+    anchors.push({ id: spec.id, label: spec.label, a, b, dx, dy, distance })
+  }
+  return anchors
 }
 
 export function buildCompareSide(

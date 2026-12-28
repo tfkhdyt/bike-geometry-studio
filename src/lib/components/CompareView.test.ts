@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, render, screen, within } from '@testing-library/svelte'
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/svelte'
 import CompareView from './CompareView.svelte'
 import { fixtureRider, fixtureState } from '../testFixtures'
 import { toSavedSetup, type SavedSetupRecord } from '../setups'
@@ -65,5 +65,34 @@ describe('CompareView table rows', () => {
     expect(row.classList.contains('is-changed')).toBe(true)
     const cells = within(row).getAllByRole('cell')
     expect(cells[2].textContent).toBe('+1.5 mm')
+  })
+})
+
+describe('CompareView switch preview emphasis', () => {
+  afterEach(() => {
+    cleanup()
+  })
+
+  it('shows the other setup as a ghost and labels a 25 mm change with its true distance', async () => {
+    renderCompare(25)
+    await fireEvent.click(screen.getByRole('button', { name: 'Switch preview' }))
+
+    const emphasis = screen.getByRole('button', { name: 'Emphasize changes' })
+    expect(emphasis.getAttribute('aria-pressed')).toBe('true')
+    expect(document.querySelector('.switch-ghost')).not.toBeNull()
+    expect(
+      screen.getByRole('img', {
+        name: /Ground-anchored differences from Setup A to Setup B/,
+      }),
+    ).toBeTruthy()
+    expect(screen.getAllByText('25.0 mm')).toHaveLength(2)
+
+    await fireEvent.click(emphasis)
+    expect(emphasis.getAttribute('aria-pressed')).toBe('false')
+    expect(document.querySelector('.switch-ghost')).toBeNull()
+    expect(
+      screen.queryByRole('img', { name: /Ground-anchored differences/ }),
+    ).toBeNull()
+    expect(screen.queryByText('25.0 mm')).toBeNull()
   })
 })
