@@ -1,8 +1,10 @@
 import {
   DEG,
   FIELD_LIMITS,
+  HANDLEBAR_CLAMP_RADIUS,
   PEDAL_STACK,
   RAD,
+  SHOE_STACK,
   type BikeGeometry,
   type GeometryParams,
   type Vec2,
@@ -58,8 +60,6 @@ export interface BodyProportions {
   hipOffset: Vec2
   /** Ankle position relative to the pedal spindle while riding, with the metatarsal on the pedal. */
   ankleOffset: Vec2
-  /** Ankle position relative to the pedal spindle when the heel rests on the pedal (saddle-height reference). */
-  heelOnPedalAnkleOffset: Vec2
   footLength: number
   heelBack: number
   metatarsalAhead: number
@@ -184,15 +184,14 @@ export function solveTwoBone(
 export function buildBodyProportions(rider: RiderInputs): BodyProportions {
   const { height, inseam } = rider
 
-  // Foot proportions are measured along a horizontal sole. The heel rests on
-  // the pedal for the saddle-height reference; while riding, the metatarsal
-  // (ball of the foot) sits on top of the pedal instead.
+  // Foot proportions are measured along a horizontal sole. While riding, the
+  // metatarsal (ball of the foot) sits on top of the pedal.
   const footLength = 0.148 * height
   const heelBack = 0.24 * footLength
   const metatarsalAhead = 0.42 * footLength
   const toeAhead = footLength - heelBack - metatarsalAhead
   const ankleHeight = 0.038 * height
-  const ankleAboveSpindle = PEDAL_STACK + ankleHeight
+  const ankleAboveSpindle = PEDAL_STACK + SHOE_STACK + ankleHeight
 
   return {
     height,
@@ -204,7 +203,6 @@ export function buildBodyProportions(rider: RiderInputs): BodyProportions {
     forearm: 0.16 * height,
     hipOffset: { x: 0.008 * height, y: 0.046 * height },
     ankleOffset: { x: -metatarsalAhead, y: ankleAboveSpindle },
-    heelOnPedalAnkleOffset: { x: heelBack, y: ankleAboveSpindle },
     footLength,
     heelBack,
     metatarsalAhead,
@@ -305,29 +303,6 @@ function saddleTopAt(
   }
 }
 
-/** Saddle top position for a heel-on-6-o'clock-pedal target distance. */
-function saddleTopFromHeelTarget(
-  seatTubeAngle: number,
-  crankLength: number,
-  saddleForeAft: number,
-  heelTarget: number,
-): Vec2 | null {
-  const phi = seatTubeAngle * DEG
-  const cosPhi = Math.cos(phi)
-  const sinPhi = Math.sin(phi)
-  const referenceDrop = Math.max(0, crankLength - PEDAL_STACK)
-  const radicand =
-    heelTarget ** 2 - (referenceDrop * cosPhi + saddleForeAft * sinPhi) ** 2
-  if (radicand <= 0) return null
-  const seatTubeToSaddle =
-    saddleForeAft * cosPhi - referenceDrop * sinPhi + Math.sqrt(radicand)
-  if (seatTubeToSaddle <= 0) return null
-  return {
-    x: -seatTubeToSaddle * cosPhi + saddleForeAft,
-    y: seatTubeToSaddle * sinPhi,
-  }
-}
-
 function solveKopsForeAftWith(
   crankLength: number,
   saddleTopFor: (foreAft: number) => Vec2 | null,
@@ -418,58 +393,26 @@ export interface SaddleHeightParams {
   saddleForeAft?: number | null
 }
 
+/** Common fit ratio for default saddle height from inseam. */
+export const SADDLE_HEIGHT_INSEAM_RATIO = 0.85
+
 /**
- * Default BB-center saddle height for a rider whose inseam equals the distance
- * from saddle top to the heel resting on the 6 o'clock pedal. When fore/aft
- * follows KOPS, the solver accounts for the KOPS offset at the default height.
+ * Default BB-center saddle height from the rider's inseam. The result snaps to
+ * the saddle height field step so it stays on a practical fit increment.
  */
-export function solveSaddleHeightFromInseam(
-  params: SaddleHeightParams,
-  rider: RiderInputs,
-): number {
-  const inputs = [
-    params.seatTubeAngle,
-    params.crankLength,
-    rider.height,
-    rider.inseam,
-  ]
-  const fixedForeAft = params.saddleForeAft ?? null
-  if (!inputs.every((value) => Number.isFinite(value))) {
-    return FIELD_LIMITS.saddleHeight.min
-  }
+export function solveSaddleHeightFromInseam(rider: RiderInputs): number {
   if (
-    params.seatTubeAngle <= 0 ||
-    params.seatTubeAngle >= 90 ||
-    params.crankLength <= 0 ||
+    !Number.isFinite(rider.height) ||
+    !Number.isFinite(rider.inseam) ||
     rider.height <= 0 ||
-    rider.inseam <= 0 ||
-    (fixedForeAft !== null && !Number.isFinite(fixedForeAft))
+    rider.inseam <= 0
   ) {
     return FIELD_LIMITS.saddleHeight.min
   }
-
-  const body = buildBodyProportions(rider)
-  const foreAft =
-    fixedForeAft ??
-    solveKopsForeAftWith(
-      params.crankLength,
-      (offset) =>
-        saddleTopFromHeelTarget(
-          params.seatTubeAngle,
-          params.crankLength,
-          offset,
-          rider.inseam,
-        ),
-      body,
-    )
-  const saddleTop = saddleTopFromHeelTarget(
-    params.seatTubeAngle,
-    params.crankLength,
-    foreAft,
-    rider.inseam,
-  )
-  if (!saddleTop) return FIELD_LIMITS.saddleHeight.min
-  return Math.hypot(saddleTop.x, saddleTop.y)
+  const raw = rider.inseam * SADDLE_HEIGHT_INSEAM_RATIO
+  const step = FIELD_LIMITS.saddleHeight.step
+  const snapped = Math.round(raw / step) * step
+  return clamp(snapped, FIELD_LIMITS.saddleHeight.min, FIELD_LIMITS.saddleHeight.max)
 }
 
 /**
@@ -624,7 +567,7 @@ export function buildRiderModel(bike: BikeGeometry, rider: RiderInputs): RiderMo
       {
         id: 'barDrop',
         label: 'Bar drop',
-        value: bike.saddleTop.y - bike.barClamp.y,
+        value: bike.saddleTop.y - (bike.barClamp.y + HANDLEBAR_CLAMP_RADIUS),
         unit: 'length',
       },
       FIT_RANGES.barDrop,

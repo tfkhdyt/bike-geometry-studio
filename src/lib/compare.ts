@@ -9,13 +9,8 @@ import {
 } from './geometry'
 import { buildRiderModel, type RiderInputs, type RiderModel } from './fit'
 import { getRiderError, toGeometryParams, type SetupState } from './setup'
-import {
-  getSavedSetupSummary,
-  savedSetupToState,
-  type SavedSetup,
-  type SavedSetupRecord,
-} from './setups'
-import type { UnitSystem } from './units'
+import { savedSetupToState, type SavedSetup, type SavedSetupRecord } from './setups'
+import { formatFitLength, formatNumber, type UnitSystem } from './units'
 
 export type CompareSideId = 'A' | 'B'
 export const COMPARE_SIDE_IDS: readonly CompareSideId[] = ['A', 'B'] as const
@@ -137,7 +132,11 @@ export function buildCompareSide(
     saved: record.setup,
     state,
     rider,
-    summary: getSavedSetupSummary(record.setup, units, rider),
+    summary: [
+      `${formatNumber(record.setup.geometry.frameStack / record.setup.geometry.frameReach, 2)} stack/reach`,
+      `${formatFitLength(record.setup.geometry.frameStack, units)} stack`,
+      `${formatFitLength(record.setup.geometry.frameReach, units)} reach`,
+    ].join(' · '),
     result,
     geometryError: !result.ok,
     model,

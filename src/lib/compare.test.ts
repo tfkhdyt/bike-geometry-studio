@@ -34,9 +34,9 @@ describe('compare sides', () => {
     expect(road.model?.bike.forkLength).toBeCloseTo(370, 6)
     expect(road.model?.bike.forkOffset).toBeCloseTo(45.09, 1)
     expect(road.model?.bike.effectiveTopTube).toBeCloseTo(555, 6)
-    expect(road.model?.metrics.find((metric) => metric.id === 'barDrop')?.value).toBeCloseTo(28.9, 1)
-    expect(road.model?.metrics.find((metric) => metric.id === 'saddleForeAft')?.value).toBeCloseTo(-28.35, 1)
-    expect(road.summary).toBe('656 mm saddle · 990 mm wheelbase')
+    expect(road.model?.metrics.find((metric) => metric.id === 'barDrop')?.value).toBeCloseTo(50.8, 1)
+    expect(road.model?.metrics.find((metric) => metric.id === 'saddleForeAft')?.value).toBeCloseTo(-9.39, 1)
+    expect(road.summary).toBe('1.42 stack/reach · 554 mm stack · 391 mm reach')
 
     expect(gravel.id).toBe('B')
     expect(gravel.name).toBe('Gravel fit')
@@ -45,7 +45,9 @@ describe('compare sides', () => {
     expect(gravel.model).not.toBeNull()
     expect(gravel.model?.rider).toEqual(GLOBAL_RIDER)
     expect(gravel.model?.bike.wheelRadius).toBe(351)
-    expect(gravel.summary).toMatch(/in saddle · .* in wheelbase$/)
+    expect(gravel.summary).toBe(
+      '1.56 stack/reach · 23.70 in stack · 15.22 in reach',
+    )
   })
 
   it('reports geometry errors per side without losing the other side', () => {
@@ -62,7 +64,7 @@ describe('compare sides', () => {
     expect(good.errors).toEqual([])
   })
 
-  it('uses the override saddle height in the model and summary', () => {
+  it('uses the override saddle height in the model and keeps it out of the summary', () => {
     const road = recordFor('override-id', 'Custom fit', 'road')
     road.setup.saddleOverride = 680
     road.setup.saddleForeAftOverride = 12
@@ -74,7 +76,7 @@ describe('compare sides', () => {
       6,
     )
     expect(side.model?.metrics.find((metric) => metric.id === 'saddleForeAft')?.value).toBe(12)
-    expect(side.summary).toContain('680 mm saddle')
+    expect(side.summary).toBe('1.42 stack/reach · 554 mm stack · 391 mm reach')
   })
 })
 

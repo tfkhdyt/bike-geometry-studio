@@ -48,7 +48,7 @@ The deploy script runs `cf deploy`, which builds the app and deploys the Worker 
 - Fixed drawing frame and scale. Changing inputs, rider size, callouts, saved setup, or comparison side never rescales the bike or rider. Editor and comparison drawings share the same pixel scale at each layout width, and sides A and B always render at identical scale.
 - Sticky side elevation on desktop. The stage stays 16 px from the top while you scroll the controls, including the expanded Advanced assumptions panel.
 - Populated fit cards: bar drop, saddle-to-hood reach, knee angle at bottom, hip angle at top, back angle, elbow angle, saddle height, and saddle fore/aft.
-- Saddle height is the distance from the saddle top to the BB centre. Its default follows the global rider's inseam, solved so the distance from saddle top to the heel resting on the 6 o'clock pedal equals the inseam. The pedaling animation instead places the metatarsal (ball of the foot) on top of the pedal at every crank angle.
+- Saddle height is the distance from the saddle top to the BB centre. Its default is `0.85 x inseam`, rounded to the nearest 5 mm. The pedaling animation places the metatarsal (ball of the foot) on top of the pedal at every crank angle.
 - Saddle fore/aft shifts the saddle horizontally from the seat tube axis. By default it solves to KOPS: the knee sits over the pedal spindle with the forward crank horizontal at 3 o'clock and the metatarsal on the pedal.
 - Pedaling animation with play/pause, cadence from 40 to 120 rpm, and a crank angle scrubber.
 - URL state for sharing the current bike setup. The exact baseline setup uses a clean URL. Saved setup names, the saved setup library, and global rider height and inseam stay out of the URL. Legacy height and inseam query parameters are ignored.
@@ -91,6 +91,7 @@ An offset outside 40-60 mm shows an amber note. Offsets outside -25 to 125 mm ar
 - **Spacers** sit on the steering axis between the head tube top and the stem clamp.
 - **Stem** clamps at the steerer and points at `90 - HTA + stemAngle` degrees from horizontal.
 - **Hood contact** is the bar clamp plus the hood forward offset and hood rise.
+- **Bar drop** is the vertical distance from the saddle top down to the top of the handlebar at the stem clamp: `saddleTop.y - (barClamp.y + 15.9)`. The 15.9 mm offset is half of a common 31.8 mm handlebar clamp diameter. A negative value means the handlebar top sits above the saddle.
 
 ### Fixed drawing frame and scale
 
@@ -127,17 +128,21 @@ On desktop (viewport width 941 px or more and height 600 px or more):
 
 Saddle height is the straight-line distance from the BB centre to the saddle top, `sqrt(saddleTop.x^2 + saddleTop.y^2)`. This is the value shown and edited in Advanced assumptions, the fit card, the compare table, and saved setup summaries.
 
-By default, saddle height follows the global rider's inseam. The default solve places the saddle top so the distance from the saddle top to the heel resting on the 6 o'clock pedal equals the inseam, then converts that position to the BB-centre distance.
+By default, saddle height follows the global rider's inseam with the common 0.85 fit ratio, then snaps to the saddle height field step:
 
-The pedal platform top sits `PEDAL_STACK = 12 mm` above the pedal spindle. At 6 o'clock with the heel on the pedal, the heel contact point is `(0, -crankLength + PEDAL_STACK)` relative to the BB. The saddle top sits horizontally offset by `foreAft` from the seat tube axis, with positive values forward. At seat-tube distance `s` from the BB:
+```text
+saddleHeight = round(inseam * 0.85 / 5) * 5
+```
+
+For example, an 80.5 cm inseam gives `805 * 0.85 = 684.25 mm`, which snaps to 685 mm. KOPS then solves saddle fore/aft at that height.
+
+The saddle top sits horizontally offset by `foreAft` from the seat tube axis, with positive values forward. At seat-tube distance `s` from the BB:
 
 ```text
 S(s) = (-s * cos(STA) + foreAft, s * sin(STA))
 |S(s)| = saddleHeight
 s = foreAft * cos(STA) + sqrt(saddleHeight^2 - (foreAft * sin(STA))^2)
 ```
-
-For the default from inseam, `C = crankLength - PEDAL_STACK` and the heel reference is `(0, -C)`. The default saddle position solves `|S(s) - (0, -C)| = inseam`, and then `saddleHeight = |S(s)|`.
 
 If the radicand is not positive, the app stops with a saddle height and fore/aft error. If `s` is below the seat tube top, the app stops and explains that the saddle cannot sit inside the frame.
 
@@ -162,14 +167,12 @@ The global rider setting holds rider height and inseam. Rider dimensions derive 
 | Metatarsal (ball of foot) ahead of ankle | 0.42 x foot length |
 | Toe ahead of metatarsal | 0.34 x foot length |
 | Ankle height above sole | 0.038 x H |
+| Shoe stack above pedal platform | 25 mm |
 | Head radius | 0.058 x H |
 
-Two foot placements use the same foot dimensions:
+- **Riding and pedaling pose, metatarsal on pedal**: the metatarsal sole point rests above the pedal platform top by `SHOE_STACK = 25 mm` for shoe sole and cleat thickness. The ankle sits `metatarsalAhead` behind the pedal spindle and `PEDAL_STACK + SHOE_STACK + ankleHeight` above it. The heel trails behind the pedal.
 
-- **Saddle-height reference, heel on pedal**: the heel sole point rests on the pedal platform top. The ankle sits `heelBack` ahead of the pedal spindle and `PEDAL_STACK + ankleHeight` above it.
-- **Riding and pedaling pose, metatarsal on pedal**: the metatarsal sole point rests on the pedal platform top. The ankle sits `metatarsalAhead` behind the pedal spindle and `PEDAL_STACK + ankleHeight` above it. The heel trails behind the pedal.
-
-The pedaling animation keeps the sole horizontal and places the metatarsal directly over the pedal spindle at every crank angle. Fit cards use this riding pose. The default saddle height uses the heel-on-pedal reference, so the default inseam equals saddle-top to heel-on-pedal distance while the animation shows the ball of the foot on the pedal. The saddle height value itself is the saddle-top to BB-centre distance. KOPS uses the riding pose at crank angle 0 (3 o'clock) and solves saddle fore/aft until the knee sits over the pedal spindle.
+The pedaling animation keeps the sole horizontal and places the metatarsal directly over the pedal spindle at every crank angle. Fit cards use this riding pose. KOPS uses the riding pose at crank angle 0 (3 o'clock) and solves saddle fore/aft until the knee sits over the pedal spindle.
 
 Knees and elbows use planar two-bone inverse kinematics. The near leg follows the crank; the far leg follows the opposite crank angle and draws in a lighter tone.
 

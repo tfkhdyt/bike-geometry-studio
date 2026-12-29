@@ -57,8 +57,8 @@ describe('solveGeometry for the test fixtures', () => {
     expect(g.stack).toBeCloseTo(554.1, 1)
     expect(g.reach).toBeCloseTo(390.87, 1)
     expect(g.effectiveTopTube).toBeCloseTo(555, 6)
-    expect(g.seatTubeToSaddle).toBeCloseTo(647.85, 1)
-    expect(g.seatpostExposed).toBeCloseTo(87.85, 1)
+    expect(g.seatTubeToSaddle).toBeCloseTo(687.28, 1)
+    expect(g.seatpostExposed).toBeCloseTo(127.28, 1)
     expect(g.warnings).toEqual([])
   })
 
@@ -332,7 +332,7 @@ describe('solveGeometry warnings and errors', () => {
       expect(negativeForkLength.errors.join(' ')).toContain('Fork length (axle to crown) solves to')
     }
 
-    const lowSaddle = solveGeometry(solvedParams({ saddleHeight: 20 }))
+    const lowSaddle = solveGeometry(solvedParams({ saddleHeight: 20, saddleForeAft: -80 }))
     expect(lowSaddle.ok).toBe(false)
     if (!lowSaddle.ok) {
       expect(lowSaddle.errors.join(' ')).toContain('Saddle height is too low')

@@ -91,14 +91,7 @@ export function getTargetSaddleHeight(state: SetupState, rider: RiderInputs): nu
   if (state.saddleOverride !== null) {
     return Math.min(state.saddleOverride, max)
   }
-  const auto = solveSaddleHeightFromInseam(
-    {
-      seatTubeAngle: state.geometry.seatTubeAngle,
-      crankLength: state.geometry.crankLength,
-      saddleForeAft: state.saddleForeAftOverride,
-    },
-    rider,
-  )
+  const auto = solveSaddleHeightFromInseam(rider)
   return Math.min(auto, max)
 }
 

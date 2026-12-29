@@ -89,6 +89,9 @@ Perpendicular distance from the steering axis to the front axle. It is solved to
 **Pedal stack**:
 Height of the pedal platform top above the pedal spindle.
 
+**Shoe stack**:
+Default height from the pedal platform top to the foot sole, including shoe sole and cleat thickness.
+
 ### Rider and fit
 
 **Metatarsal**:
@@ -98,13 +101,13 @@ The ball of the foot. It rests on the pedal platform top in the riding and pedal
 Knee over pedal spindle. The default saddle fore/aft rule that places the knee over the pedal spindle with the forward crank horizontal.
 
 **Saddle height**:
-The distance from the saddle top to the bottom bracket centre. This is the value shown and edited in Advanced assumptions, the fit readout, the compare table, and saved setup summaries. Its default follows the rider's inseam, measured from the saddle top to the heel resting on the 6 o'clock pedal.
+The distance from the saddle top to the bottom bracket centre. This is the value shown and edited in Advanced assumptions, the fit readout, the compare table, and saved setup summaries. Its default is 0.85 times the rider's inseam, rounded to the nearest 5 mm.
 
 **Saddle fore/aft**:
 Horizontal offset of the saddle top from the seat tube axis. Positive values are forward. Its default follows **KOPS**.
 
-**Heel reference**:
-The **Saddle height** reference pose where the heel sole rests on the pedal platform top at the 6 o'clock crank position.
+**Bar drop**:
+Vertical distance from the saddle top down to the top of the handlebar at the stem clamp. A negative value means the handlebar top sits above the saddle.
 
 **Riding pose**:
 The pedaling pose where the **Metatarsal** rests on the pedal platform top and the sole stays horizontal.

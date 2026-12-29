@@ -105,6 +105,12 @@ export const FORK_LENGTH_COMMON_MAX = LEGACY_FORK_LENGTH_LIMITS.max
 /** Height of the pedal platform top above the pedal spindle. */
 export const PEDAL_STACK = 12
 
+/** Default height from the pedal platform top to the foot sole, including shoe sole and cleat. */
+export const SHOE_STACK = 25
+
+/** Half of a common 31.8 mm road handlebar clamp diameter. */
+export const HANDLEBAR_CLAMP_RADIUS = 15.9
+
 /**
  * Fixed drawing frame in side-view coordinates (millimetres relative to the BB).
  * Every BikeCanvas uses this viewBox, so setup, rider, callouts, and comparison

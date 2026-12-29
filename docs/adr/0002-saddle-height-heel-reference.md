@@ -1,5 +1,7 @@
 # Saddle height uses the heel-on-pedal reference
 
+Superseded by [ADR 0006](0006-inseam-ratio-saddle-height.md).
+
 The default saddle height is solved so the distance from the saddle top to the heel resting on the 6 o'clock pedal equals the rider's inseam, while the riding and pedaling pose places the metatarsal on the pedal. We kept the heel reference because it matches the common inseam-based fit rule, and we kept the metatarsal riding pose because it matches how riders pedal. Changing the reference would change every default saddle height and fit readout.
 
 ## Considered Options

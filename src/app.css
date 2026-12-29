@@ -877,8 +877,8 @@ a {
    -------------------------------------------------------------------------- */
 
 .advanced {
-  margin-top: 10px;
-  border-top: 1px solid var(--line);
+  margin-top: 0;
+  border-top: 0;
 }
 
 .advanced summary {
@@ -1518,61 +1518,37 @@ a {
   stroke-linecap: round;
 }
 
-.frame-stay {
-  fill: none;
-  stroke: var(--ink);
-  stroke-width: 16;
-  stroke-linecap: round;
-}
-
-.frame-stay-thin {
-  fill: none;
-  stroke: var(--ink);
-  stroke-width: 13;
-  stroke-linecap: round;
-}
-
-.frame-tube {
-  fill: none;
-  stroke: var(--ink);
-  stroke-width: 22;
-  stroke-linecap: round;
-}
-
-.frame-tube-strong {
-  stroke-width: 23;
-}
-
-.frame-top-tube {
-  stroke-width: 20;
-}
-
-.frame-head-tube {
-  fill: none;
-  stroke: var(--ink);
-  stroke-width: 27;
-  stroke-linecap: round;
+.frame-stay,
+.frame-stay-thin,
+.frame-tube,
+.frame-head-tube,
+.frame-fork,
+.frame-seatpost,
+.frame-seat-collar,
+.frame-stem,
+.frame-stem-collar {
+  fill: var(--ink);
 }
 
 .frame-headset-lower {
-  fill: none;
-  stroke: var(--ink-soft);
-  stroke-width: 24;
-  stroke-linecap: butt;
+  fill: var(--ink-soft);
 }
 
-.frame-fork {
+.frame-highlight {
   fill: none;
-  stroke: var(--ink);
-  stroke-width: 18;
+  stroke: rgba(250, 246, 237, 0.22);
+  stroke-width: 2.6;
   stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
-.frame-seatpost {
-  fill: none;
-  stroke: var(--ink);
-  stroke-width: 16;
-  stroke-linecap: round;
+.frame-highlight-thin {
+  stroke-width: 2;
+  opacity: 0.9;
+}
+
+.frame-highlight-stem {
+  stroke-width: 2.2;
 }
 
 .frame-spacers {
@@ -1587,13 +1563,6 @@ a {
   stroke: var(--paper-raised);
   stroke-width: 3;
   stroke-linecap: butt;
-}
-
-.frame-stem {
-  fill: none;
-  stroke: var(--ink);
-  stroke-width: 17;
-  stroke-linecap: round;
 }
 
 .bb-shell {
@@ -1619,24 +1588,19 @@ a {
   stroke-width: 5;
 }
 
-.clamp-dot {
-  fill: var(--paper-raised);
-  stroke: var(--ink);
-  stroke-width: 8;
+.bar-clamp {
+  fill: var(--ink);
 }
 
-.bar-curve {
-  fill: none;
-  stroke: var(--ink);
-  stroke-width: 15;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-
+.bar-curve,
 .bar-hood {
+  fill: var(--ink);
+}
+
+.bar-highlight {
   fill: none;
-  stroke: var(--ink);
-  stroke-width: 24;
+  stroke: rgba(250, 246, 237, 0.2);
+  stroke-width: 2.3;
   stroke-linecap: round;
   stroke-linejoin: round;
 }
@@ -1644,7 +1608,7 @@ a {
 .bar-lever {
   fill: none;
   stroke: var(--ink-soft);
-  stroke-width: 8;
+  stroke-width: 7;
   stroke-linecap: round;
 }
 
@@ -1714,10 +1678,7 @@ a {
 }
 
 .chainring-spider {
-  fill: none;
-  stroke: var(--ink);
-  stroke-width: 9;
-  stroke-linecap: round;
+  fill: var(--ink);
 }
 
 .tone-ink {
@@ -1733,6 +1694,17 @@ a {
   stroke: currentColor;
   stroke-linecap: round;
   stroke-linejoin: round;
+}
+
+.crank-arm {
+  fill: currentColor;
+}
+
+.crank-arm-highlight {
+  fill: none;
+  stroke: rgba(250, 246, 237, 0.18);
+  stroke-width: 2.2;
+  stroke-linecap: round;
 }
 
 .shoe-shape {

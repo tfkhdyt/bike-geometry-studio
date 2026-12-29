@@ -3,6 +3,7 @@
     DEG,
     DRAWING_VIEW,
     PEDAL_STACK,
+    SHOE_STACK,
     groundAnchorSvgShift,
     type BikeGeometry,
     type Vec2,
@@ -100,12 +101,6 @@
 
   const add = (p: Vec2, dx: number, dy: number): Vec2 => ({ x: p.x + dx, y: p.y + dy })
   const shift = (p: Vec2, dx: number): Vec2 => ({ x: p.x + dx, y: p.y })
-  const shiftLeg = (legState: LegState, dx: number): LegState => ({
-    ...legState,
-    pedal: shift(legState.pedal, dx),
-    ankle: shift(legState.ankle, dx),
-    knee: shift(legState.knee, dx),
-  })
   const xy = (p: Vec2): string => `${round(p.x)} ${round(-p.y)}`
   const polar = (center: Vec2, radius: number, angleDeg: number): Vec2 => ({
     x: center.x + radius * Math.cos(angleDeg * DEG),
@@ -126,6 +121,240 @@
     const points: Vec2[] = []
     for (let i = 0; i <= steps; i += 1) {
       points.push(polar(center, radius, startDeg + ((endDeg - startDeg) * i) / steps))
+    }
+    return polyline(points)
+  }
+
+  const CAP_CURVE = 0.5522847498
+  const LIGHT_DIRECTION: Vec2 = { x: -0.42, y: 0.91 }
+
+  interface TubeSample {
+    point: Vec2
+    width: number
+  }
+
+  function unitTangent(a: Vec2, b: Vec2): Vec2 {
+    const dx = b.x - a.x
+    const dy = b.y - a.y
+    const length = Math.hypot(dx, dy)
+    if (length < 1e-6) return { x: 1, y: 0 }
+    return { x: dx / length, y: dy / length }
+  }
+
+  function normalFromTangent(tangent: Vec2): Vec2 {
+    return { x: -tangent.y, y: tangent.x }
+  }
+
+  function capPath(
+    center: Vec2,
+    direction: Vec2,
+    normal: Vec2,
+    radius: number,
+    side: number,
+  ): string {
+    const start = add(center, normal.x * radius * side, normal.y * radius * side)
+    const middle = add(center, direction.x * radius, direction.y * radius)
+    const end = add(center, -normal.x * radius * side, -normal.y * radius * side)
+    const c1 = add(start, direction.x * radius * CAP_CURVE, direction.y * radius * CAP_CURVE)
+    const c2a = add(middle, normal.x * radius * CAP_CURVE * side, normal.y * radius * CAP_CURVE * side)
+    const c2b = add(middle, -normal.x * radius * CAP_CURVE * side, -normal.y * radius * CAP_CURVE * side)
+    const c3 = add(end, direction.x * radius * CAP_CURVE, direction.y * radius * CAP_CURVE)
+    return `C ${xy(c1)} ${xy(c2a)} ${xy(middle)} C ${xy(c2b)} ${xy(c3)} ${xy(end)}`
+  }
+
+  function tubePath(
+    a: Vec2,
+    b: Vec2,
+    widthA: number,
+    widthB: number,
+    roundA = false,
+    roundB = false,
+  ): string {
+    const length = Math.hypot(b.x - a.x, b.y - a.y)
+    if (length < 1e-6) return ''
+    const tangent = unitTangent(a, b)
+    const normal = normalFromTangent(tangent)
+    const aPlus = add(a, normal.x * (widthA / 2), normal.y * (widthA / 2))
+    const bPlus = add(b, normal.x * (widthB / 2), normal.y * (widthB / 2))
+    const aMinus = add(a, -normal.x * (widthA / 2), -normal.y * (widthA / 2))
+    const bMinus = add(b, -normal.x * (widthB / 2), -normal.y * (widthB / 2))
+
+    let d = `M ${xy(aPlus)} L ${xy(bPlus)}`
+    if (roundB) {
+      d += ` ${capPath(b, tangent, normal, widthB / 2, 1)}`
+    } else {
+      d += ` L ${xy(bMinus)}`
+    }
+    d += ` L ${xy(aMinus)}`
+    if (roundA) {
+      const reverse = { x: -tangent.x, y: -tangent.y }
+      d += ` ${capPath(a, reverse, normal, widthA / 2, -1)}`
+    }
+    return `${d} Z`
+  }
+
+  function sampleLine(
+    a: Vec2,
+    b: Vec2,
+    steps: number,
+    widthAt: (t: number) => number,
+  ): TubeSample[] {
+    const samples: TubeSample[] = []
+    for (let i = 0; i <= steps; i += 1) {
+      const t = steps === 0 ? 0 : i / steps
+      samples.push({
+        point: {
+          x: a.x + (b.x - a.x) * t,
+          y: a.y + (b.y - a.y) * t,
+        },
+        width: widthAt(t),
+      })
+    }
+    return samples
+  }
+
+  function sampleCubic(
+    p0: Vec2,
+    p1: Vec2,
+    p2: Vec2,
+    p3: Vec2,
+    steps: number,
+    widthAt: (t: number) => number,
+  ): TubeSample[] {
+    const samples: TubeSample[] = []
+    for (let i = 0; i <= steps; i += 1) {
+      const t = i / steps
+      const mt = 1 - t
+      const a = mt * mt * mt
+      const b = 3 * mt * mt * t
+      const c = 3 * mt * t * t
+      const d = t * t * t
+      samples.push({
+        point: {
+          x: a * p0.x + b * p1.x + c * p2.x + d * p3.x,
+          y: a * p0.y + b * p1.y + c * p2.y + d * p3.y,
+        },
+        width: widthAt(t),
+      })
+    }
+    return samples
+  }
+
+  function sampleTangents(samples: TubeSample[]): Vec2[] {
+    return samples.map((_, index) => {
+      const previous = samples[Math.max(0, index - 1)].point
+      const next = samples[Math.min(samples.length - 1, index + 1)].point
+      if (Math.hypot(next.x - previous.x, next.y - previous.y) < 1e-6) {
+        return unitTangent(samples[0].point, samples[samples.length - 1].point)
+      }
+      return unitTangent(previous, next)
+    })
+  }
+
+  function ribbonPath(samples: TubeSample[], roundStart = false, roundEnd = false): string {
+    if (samples.length < 2) return ''
+    const tangents = sampleTangents(samples)
+    const normals = tangents.map(normalFromTangent)
+    const plus = samples.map((sample, index) =>
+      add(
+        sample.point,
+        normals[index].x * (sample.width / 2),
+        normals[index].y * (sample.width / 2),
+      ),
+    )
+    const minus = samples.map((sample, index) =>
+      add(
+        sample.point,
+        -normals[index].x * (sample.width / 2),
+        -normals[index].y * (sample.width / 2),
+      ),
+    )
+
+    const last = samples.length - 1
+    let d = `M ${xy(plus[0])}`
+    for (let i = 1; i <= last; i += 1) {
+      d += ` L ${xy(plus[i])}`
+    }
+    if (roundEnd) {
+      d += ` ${capPath(samples[last].point, tangents[last], normals[last], samples[last].width / 2, 1)}`
+    } else {
+      d += ` L ${xy(minus[last])}`
+    }
+    for (let i = last - 1; i >= 0; i -= 1) {
+      d += ` L ${xy(minus[i])}`
+    }
+    if (roundStart) {
+      const reverse = { x: -tangents[0].x, y: -tangents[0].y }
+      d += ` ${capPath(samples[0].point, reverse, normals[0], samples[0].width / 2, -1)}`
+    }
+    return `${d} Z`
+  }
+
+  function tubeHighlightPath(
+    a: Vec2,
+    b: Vec2,
+    widthA: number,
+    widthB: number,
+    trimStart = 0.1,
+    trimEnd = 0.1,
+    offsetFactor = 0.22,
+  ): string {
+    const length = Math.hypot(b.x - a.x, b.y - a.y)
+    if (length < 1e-6) return ''
+    const startT = trimStart
+    const endT = 1 - trimEnd
+    const start: Vec2 = {
+      x: a.x + (b.x - a.x) * startT,
+      y: a.y + (b.y - a.y) * startT,
+    }
+    const end: Vec2 = {
+      x: a.x + (b.x - a.x) * endT,
+      y: a.y + (b.y - a.y) * endT,
+    }
+    const startWidth = widthA + (widthB - widthA) * startT
+    const endWidth = widthA + (widthB - widthA) * endT
+    const tangent = unitTangent(a, b)
+    const normal = normalFromTangent(tangent)
+    const side =
+      normal.x * LIGHT_DIRECTION.x + normal.y * LIGHT_DIRECTION.y >= 0 ? 1 : -1
+    const startPoint = add(
+      start,
+      normal.x * side * startWidth * offsetFactor,
+      normal.y * side * startWidth * offsetFactor,
+    )
+    const endPoint = add(
+      end,
+      normal.x * side * endWidth * offsetFactor,
+      normal.y * side * endWidth * offsetFactor,
+    )
+    return `M ${xy(startPoint)} L ${xy(endPoint)}`
+  }
+
+  function ribbonHighlightPath(
+    samples: TubeSample[],
+    trimStart = 0.08,
+    trimEnd = 0.08,
+    offsetFactor = 0.22,
+  ): string {
+    if (samples.length < 2) return ''
+    const first = Math.max(0, Math.floor(samples.length * trimStart))
+    const last = Math.min(
+      samples.length - 1,
+      Math.max(first + 1, Math.ceil(samples.length * (1 - trimEnd)) - 1),
+    )
+    const tangents = sampleTangents(samples)
+    const points: Vec2[] = []
+    for (let i = first; i <= last; i += 1) {
+      const normal = normalFromTangent(tangents[i])
+      const side =
+        normal.x * LIGHT_DIRECTION.x + normal.y * LIGHT_DIRECTION.y >= 0 ? 1 : -1
+      points.push(
+        add(
+          samples[i].point,
+          normal.x * side * samples[i].width * offsetFactor,
+          normal.y * side * samples[i].width * offsetFactor,
+        ),
+      )
     }
     return polyline(points)
   }
@@ -186,31 +415,33 @@
    */
   function shoeOutline(ankle: Vec2, body: BodyProportions): string {
     const { heelBack, metatarsalAhead, toeAhead, ankleHeight } = body
+    const soleDrop = ankleHeight + SHOE_STACK
     const p = (dx: number, dy: number): Vec2 => ({ x: ankle.x + dx, y: ankle.y + dy })
     return smoothClosedPath([
-      p(-heelBack, -ankleHeight), // heel on the sole
-      p(metatarsalAhead, -ankleHeight), // metatarsal on the sole, at the pedal top
-      p(metatarsalAhead + toeAhead * 0.93, -ankleHeight * 0.96),
-      p(metatarsalAhead + toeAhead, -ankleHeight * 0.78),
-      p(metatarsalAhead + toeAhead * 0.6, -ankleHeight * 0.54),
-      p(metatarsalAhead * 0.52, -ankleHeight * 0.44),
-      p(metatarsalAhead * 0.18, -ankleHeight * 0.22),
+      p(-heelBack, -soleDrop), // heel on the sole
+      p(metatarsalAhead, -soleDrop), // metatarsal on the sole, at the pedal top
+      p(metatarsalAhead + toeAhead * 0.93, -soleDrop * 0.96),
+      p(metatarsalAhead + toeAhead, -soleDrop * 0.78),
+      p(metatarsalAhead + toeAhead * 0.6, -soleDrop * 0.54),
+      p(metatarsalAhead * 0.52, -soleDrop * 0.44),
+      p(metatarsalAhead * 0.18, -soleDrop * 0.22),
       p(-ankleHeight * 0.22, ankleHeight * 0.1),
       p(-heelBack * 0.55, ankleHeight * 0.26),
-      p(-heelBack * 0.98, -ankleHeight * 0.18),
+      p(-heelBack * 0.98, -soleDrop * 0.18),
     ])
   }
 
   function shoeSolePath(ankle: Vec2, body: BodyProportions): string {
     const { heelBack, metatarsalAhead, toeAhead, ankleHeight } = body
-    const inset = ankleHeight * 0.11
+    const soleDrop = ankleHeight + SHOE_STACK
+    const inset = soleDrop * 0.09
     const start: Vec2 = {
       x: ankle.x - heelBack * 0.86,
-      y: ankle.y - ankleHeight + inset,
+      y: ankle.y - soleDrop + inset,
     }
     const end: Vec2 = {
       x: ankle.x + metatarsalAhead + toeAhead * 0.86,
-      y: ankle.y - ankleHeight + inset,
+      y: ankle.y - soleDrop + inset,
     }
     return `M ${xy(start)} L ${xy(end)}`
   }
@@ -277,24 +508,161 @@
     const dropEndRelX = dropEndX - topBend.x
     const bend = (dx: number, dy: number): Vec2 => add(topBend, dx, dy)
     const dropEnd = bend(dropEndRelX, -112)
-    const dropPath = [
-      `M ${xy(B)}`,
-      `L ${xy(topBend)}`,
-      `C ${xy(bend(hoodGap * 0.35, 1))} ${xy(bend(hoodGap + 4, -10))} ${xy(bend(hoodGap + 2, -38))}`,
-      `C ${xy(bend(hoodGap + 4, -58))} ${xy(bend(hoodGap, -74))} ${xy(bend(hoodGap - 3, -82))}`,
-      `C ${xy(bend(hoodGap - 3, -100))} ${xy(bend(dropEndRelX + 22, -118))} ${xy(dropEnd)}`,
-    ].join(' ')
+    const barP1 = bend(hoodGap + 2, -38)
+    const barP2 = bend(hoodGap - 3, -82)
+    const barSamples = [
+      ...sampleLine(B, topBend, 2, (t) => 17 - t),
+      ...sampleCubic(
+        topBend,
+        bend(hoodGap * 0.35, 1),
+        bend(hoodGap + 4, -10),
+        barP1,
+        10,
+        (t) => 16 - 0.5 * t,
+      ).slice(1),
+      ...sampleCubic(
+        barP1,
+        bend(hoodGap + 4, -58),
+        bend(hoodGap, -74),
+        barP2,
+        10,
+        (t) => 15.5 - 0.5 * t,
+      ).slice(1),
+      ...sampleCubic(
+        barP2,
+        bend(hoodGap - 3, -100),
+        bend(dropEndRelX + 22, -118),
+        dropEnd,
+        14,
+        (t) => 15 - 1.5 * t,
+      ).slice(1),
+    ]
+    const dropPath = ribbonPath(barSamples, false, true)
+    const dropHighlightPath = ribbonHighlightPath(barSamples, 0.07, 0.08, 0.22)
+
     const hoodA = add(topBend, 4, 2)
     const hoodB = add(hood, 12, 1)
-    const hoodPath = [
-      `M ${xy(hoodA)}`,
-      `C ${xy(bend(hoodGap * 0.45, 3))} ${xy(add(hood, -4, 7))} ${xy(hoodB)}`,
-    ].join(' ')
+    const hoodSamples = sampleCubic(
+      hoodA,
+      bend(hoodGap * 0.45, 3),
+      add(hood, -4, 7),
+      hoodB,
+      12,
+      (t) => 20 + 6 * Math.sin(Math.PI * t),
+    )
+    const hoodPath = ribbonPath(hoodSamples, true, true)
+    const hoodHighlightPath = ribbonHighlightPath(hoodSamples, 0.12, 0.12, 0.2)
     const leverPath = [
       `M ${xy(add(hood, 10, -6))}`,
       `C ${xy(add(hood, 34, -24))} ${xy(add(hood, 36, -58))} ${xy(add(hood, 22, -80))}`,
       `Q ${xy(add(hood, 20, -88))} ${xy(add(hood, 14, -92))}`,
     ].join(' ')
+
+    const topTubeSeat = add(
+      g.seatTubeTop,
+      -g.seatTubeDirection.x * 18,
+      -g.seatTubeDirection.y * 18,
+    )
+    const chainstayPath = tubePath(g.bb, g.rearAxle, 17, 10, false, true)
+    const seatstayPath = tubePath(g.seatStayJunction, g.rearAxle, 12, 8, false, true)
+    const downTubePath = tubePath(g.bb, g.headTubeBottom, 27, 30)
+    const topTubePath = tubePath(topTubeSeat, g.topTubeHead, 21, 25)
+    const seatTubePath = tubePath(g.bb, g.seatTubeTop, 27, 22)
+    const seatCollarPath = tubePath(
+      add(g.seatTubeTop, -g.seatTubeDirection.x * 12, -g.seatTubeDirection.y * 12),
+      g.seatTubeTop,
+      25,
+      25,
+    )
+    const headTubePath = tubePath(g.headTubeBottom, g.headTubeTop, 32, 32)
+    const lowerHeadsetPath = tubePath(g.headTubeBottom, g.forkCrown, 28, 26)
+    const seatpostPath = tubePath(g.seatTubeTop, g.seatpostClamp, 14, 13, false, true)
+    const stemClampTop = add(
+      g.stemClamp,
+      g.forkUpDirection.x * 17,
+      g.forkUpDirection.y * 17,
+    )
+    const stemClampBottom = add(
+      g.stemClamp,
+      -g.forkUpDirection.x * 13,
+      -g.forkUpDirection.y * 13,
+    )
+    const stemCollarPath = tubePath(stemClampBottom, stemClampTop, 26, 26)
+    const stemPath = tubePath(g.stemClamp, g.barClamp, 24, 20, false, true)
+
+    const chainstayHighlightPath = tubeHighlightPath(g.bb, g.rearAxle, 17, 10, 0.12, 0.05, 0.2)
+    const seatstayHighlightPath = tubeHighlightPath(
+      g.seatStayJunction,
+      g.rearAxle,
+      12,
+      8,
+      0.1,
+      0.05,
+      0.18,
+    )
+    const downTubeHighlightPath = tubeHighlightPath(
+      g.bb,
+      g.headTubeBottom,
+      27,
+      30,
+      0.09,
+      0.05,
+      0.22,
+    )
+    const topTubeHighlightPath = tubeHighlightPath(
+      topTubeSeat,
+      g.topTubeHead,
+      21,
+      25,
+      0.09,
+      0.05,
+      0.22,
+    )
+    const seatTubeHighlightPath = tubeHighlightPath(
+      g.bb,
+      g.seatTubeTop,
+      27,
+      22,
+      0.07,
+      0.13,
+      0.22,
+    )
+    const headTubeHighlightPath = tubeHighlightPath(
+      g.headTubeBottom,
+      g.headTubeTop,
+      32,
+      32,
+      0.11,
+      0.11,
+      0.23,
+    )
+    const seatpostHighlightPath = tubeHighlightPath(
+      g.seatTubeTop,
+      g.seatpostClamp,
+      14,
+      13,
+      0.12,
+      0.15,
+      0.22,
+    )
+    const stemHighlightPath = tubeHighlightPath(
+      g.stemClamp,
+      g.barClamp,
+      24,
+      20,
+      0.25,
+      0.12,
+      0.22,
+    )
+    const stemCollarHighlightPath = tubeHighlightPath(
+      stemClampBottom,
+      stemClampTop,
+      26,
+      26,
+      0.18,
+      0.12,
+      0.24,
+    )
 
     const fd = g.forkDownDirection
     const fn = g.forkOffsetDirection
@@ -305,7 +673,16 @@
       fn.x * g.forkOffset * 0.6,
       fn.y * g.forkOffset * 0.6,
     )
-    const forkPath = `M ${xy(f0)} C ${xy(f1)} ${xy(f2)} ${xy(g.frontAxle)}`
+    const forkSamples = sampleCubic(
+      f0,
+      f1,
+      f2,
+      g.frontAxle,
+      24,
+      (t) => 20 - 9.5 * t,
+    )
+    const forkPath = ribbonPath(forkSamples, true, true)
+    const forkHighlightPath = ribbonHighlightPath(forkSamples, 0.08, 0.13, 0.2)
 
     const S = g.saddleTop
     const sp = (dx: number, dy: number): Vec2 => add(S, dx, dy)
@@ -341,15 +718,21 @@
       ])
     }
 
-    const spiderArms: Array<[Vec2, Vec2]> = []
+    const spiderArms: string[] = []
     for (let i = 0; i < 5; i += 1) {
       const angle = (crankAngle + i * 72) * DEG
       const cos = Math.cos(angle)
       const sin = Math.sin(angle)
-      spiderArms.push([
-        add(g.bb, 18 * cos, 18 * sin),
-        add(g.bb, 80 * cos, 80 * sin),
-      ])
+      spiderArms.push(
+        tubePath(
+          add(g.bb, 16 * cos, 16 * sin),
+          add(g.bb, 82 * cos, 82 * sin),
+          8,
+          4,
+          true,
+          true,
+        ),
+      )
     }
 
     const hc = model.upper.headCenter
@@ -364,9 +747,32 @@
 
     return {
       dropPath,
+      dropHighlightPath,
       hoodPath,
+      hoodHighlightPath,
       leverPath,
+      chainstayPath,
+      seatstayPath,
+      downTubePath,
+      topTubePath,
+      seatTubePath,
+      seatCollarPath,
+      headTubePath,
+      lowerHeadsetPath,
+      seatpostPath,
+      stemCollarPath,
+      stemPath,
+      chainstayHighlightPath,
+      seatstayHighlightPath,
+      downTubeHighlightPath,
+      topTubeHighlightPath,
+      seatTubeHighlightPath,
+      headTubeHighlightPath,
+      seatpostHighlightPath,
+      stemHighlightPath,
+      stemCollarHighlightPath,
       forkPath,
+      forkHighlightPath,
       saddlePath,
       saddleHighlightPath,
       spacerTicks,
@@ -508,13 +914,21 @@
 
 {#snippet crank(pedalPoint: Vec2, isFar: boolean)}
   <g class={isFar ? 'tone-far' : 'tone-ink'}>
-    <line
-      class="limb"
-      x1={round(g.bb.x)}
-      y1={round(-g.bb.y)}
-      x2={round(pedalPoint.x)}
-      y2={round(-pedalPoint.y)}
-      stroke-width={isFar ? 12 : 15}
+    <path
+      class="crank-arm"
+      d={tubePath(g.bb, pedalPoint, isFar ? 13 : 16, isFar ? 9 : 11, true, true)}
+    />
+    <path
+      class="crank-arm-highlight"
+      d={tubeHighlightPath(
+        g.bb,
+        pedalPoint,
+        isFar ? 13 : 16,
+        isFar ? 9 : 11,
+        0.1,
+        0.16,
+        0.2,
+      )}
     />
     <rect
       class="pedal-body"
@@ -576,7 +990,7 @@
     <path
       class="shoe-sole"
       d={shoeSolePath(legState.ankle, body)}
-      stroke-width={round(body.ankleHeight * 0.11)}
+      stroke-width={round((body.ankleHeight + SHOE_STACK) * 0.09)}
     />
   </g>
 {/snippet}
@@ -600,8 +1014,8 @@
   {/each}
 
   <!-- Far side drivetrain and leg -->
-  {@render crank(shift(pose.far.pedal, FAR_SHIFT), true)}
-  {@render leg(shiftLeg(pose.far, FAR_SHIFT), shift(model.upper.hip, FAR_SHIFT), model.body, true)}
+  {@render crank(pose.far.pedal, true)}
+  {@render leg(pose.far, model.upper.hip, model.body, true)}
 
   <!-- Wheels -->
   {#each wheels as wheel, index (index)}
@@ -609,20 +1023,29 @@
   {/each}
 
   <!-- Frame and fork -->
-  {@render seg(g.bb, g.rearAxle, 'frame-stay')}
-  {@render seg(g.seatStayJunction, g.rearAxle, 'frame-stay-thin')}
-  {@render seg(g.bb, g.seatTubeTop, 'frame-tube')}
-  {@render seg(g.bb, g.headTubeBottom, 'frame-tube frame-tube-strong')}
-  {@render seg(g.seatTubeTop, g.topTubeHead, 'frame-tube frame-top-tube')}
-  {@render seg(g.headTubeBottom, g.headTubeTop, 'frame-head-tube')}
+  <path class="frame-stay" d={bikeDetails.chainstayPath} />
+  <path class="frame-stay-thin" d={bikeDetails.seatstayPath} />
+  <path class="frame-tube" d={bikeDetails.downTubePath} />
+  <path class="frame-tube" d={bikeDetails.topTubePath} />
+  <path class="frame-tube" d={bikeDetails.seatTubePath} />
+  <path class="frame-seat-collar" d={bikeDetails.seatCollarPath} />
+  <path class="frame-head-tube" d={bikeDetails.headTubePath} />
   {#if g.params.headsetLowerStack > 0}
-    {@render seg(g.headTubeBottom, g.forkCrown, 'frame-headset-lower')}
+    <path class="frame-headset-lower" d={bikeDetails.lowerHeadsetPath} />
   {/if}
   <path class="frame-fork" d={bikeDetails.forkPath} />
+  <path class="frame-highlight frame-highlight-thin" d={bikeDetails.chainstayHighlightPath} />
+  <path class="frame-highlight frame-highlight-thin" d={bikeDetails.seatstayHighlightPath} />
+  <path class="frame-highlight" d={bikeDetails.downTubeHighlightPath} />
+  <path class="frame-highlight" d={bikeDetails.topTubeHighlightPath} />
+  <path class="frame-highlight" d={bikeDetails.seatTubeHighlightPath} />
+  <path class="frame-highlight" d={bikeDetails.headTubeHighlightPath} />
+  <path class="frame-highlight" d={bikeDetails.forkHighlightPath} />
   <circle class="bb-shell" cx={round(g.bb.x)} cy={round(-g.bb.y)} r="27" />
 
   <!-- Seatpost and saddle -->
-  {@render seg(g.seatTubeTop, g.seatpostClamp, 'frame-seatpost')}
+  <path class="frame-seatpost" d={bikeDetails.seatpostPath} />
+  <path class="frame-highlight" d={bikeDetails.seatpostHighlightPath} />
   <circle
     class="saddle-clamp"
     cx={round(g.seatpostClamp.x)}
@@ -639,22 +1062,22 @@
   {#each bikeDetails.spacerTicks as tick, index (index)}
     {@render seg(tick[0], tick[1], 'frame-spacer-tick')}
   {/each}
-  {@render seg(g.stemClamp, g.barClamp, 'frame-stem')}
+  <path class="frame-stem" d={bikeDetails.stemPath} />
+  <path class="frame-highlight frame-highlight-stem" d={bikeDetails.stemHighlightPath} />
+  <path class="frame-stem-collar" d={bikeDetails.stemCollarPath} />
+  <path class="frame-highlight" d={bikeDetails.stemCollarHighlightPath} />
   <path class="bar-curve" d={bikeDetails.dropPath} />
+  <path class="bar-highlight" d={bikeDetails.dropHighlightPath} />
   <path class="bar-hood" d={bikeDetails.hoodPath} />
+  <path class="bar-highlight" d={bikeDetails.hoodHighlightPath} />
   <path class="bar-lever" d={bikeDetails.leverPath} />
   <circle
-    class="clamp-dot"
-    cx={round(g.stemClamp.x)}
-    cy={round(-g.stemClamp.y)}
-    r="17"
-  />
-  <circle
-    class="clamp-dot"
+    class="bar-clamp"
     cx={round(g.barClamp.x)}
     cy={round(-g.barClamp.y)}
-    r="17"
+    r="16"
   />
+
 
   <!-- Chain, chainring, and spider -->
   {@render seg({ x: g.bb.x, y: g.bb.y + RING_RADIUS }, { x: g.rearAxle.x, y: g.rearAxle.y + COG_RADIUS }, 'chain-line')}
@@ -663,7 +1086,7 @@
   <circle class="chainring" cx={round(g.bb.x)} cy={round(-g.bb.y)} r={RING_RADIUS} />
   <circle class="chainring-inner" cx={round(g.bb.x)} cy={round(-g.bb.y)} r="79" />
   {#each bikeDetails.spiderArms as spider, index (index)}
-    {@render seg(spider[0], spider[1], 'chainring-spider')}
+    <path class="chainring-spider" d={spider} />
   {/each}
 
   <!-- Far arm -->

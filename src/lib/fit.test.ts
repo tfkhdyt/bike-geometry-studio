@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   FIT_RANGES,
   POSTURE,
+  SADDLE_HEIGHT_INSEAM_RATIO,
   angleAtDeg,
   buildBodyProportions,
   buildRiderModel,
@@ -9,11 +10,12 @@ import {
   pedalPosition,
   solveKopsForeAft,
   solveMaxSaddleHeight,
+  solveSaddleHeightFromInseam,
   solveTwoBone,
   type FitMetricId,
   type RiderModel,
 } from './fit'
-import { FIELD_LIMITS, PEDAL_STACK, solveGeometry } from './geometry'
+import { FIELD_LIMITS, PEDAL_STACK, SHOE_STACK, solveGeometry } from './geometry'
 import {
   getMaxSaddleHeight,
   getTargetSaddleHeight,
@@ -74,16 +76,9 @@ describe('kinematics helpers', () => {
     expect(body.metatarsalAhead).toBeCloseTo(108.78, 6)
     expect(body.toeAhead).toBeCloseTo(88.06, 6)
     expect(body.ankleHeight).toBeCloseTo(66.5, 6)
-    // Riding pose: the metatarsal is on the pedal platform top.
+    // Riding pose: the metatarsal is on the pedal platform top, with shoe stack.
     expect(body.ankleOffset.x).toBeCloseTo(-108.78, 6)
-    expect(body.ankleOffset.y).toBeCloseTo(PEDAL_STACK + 66.5, 6)
-    // Saddle-height reference: the heel is on the pedal platform top.
-    expect(body.heelOnPedalAnkleOffset.x).toBeCloseTo(62.16, 6)
-    expect(body.heelOnPedalAnkleOffset.y).toBeCloseTo(PEDAL_STACK + 66.5, 6)
-    expect(body.heelOnPedalAnkleOffset.x - body.ankleOffset.x).toBeCloseTo(
-      body.heelBack + body.metatarsalAhead,
-      6,
-    )
+    expect(body.ankleOffset.y).toBeCloseTo(PEDAL_STACK + SHOE_STACK + 66.5, 6)
     expect(body.headRadius).toBeCloseTo(101.5, 6)
   })
 
@@ -114,7 +109,7 @@ describe('fit model for the test fixtures', () => {
     }
   })
 
-  it('shows saddle height from saddle top to BB center while the heel reference equals inseam', () => {
+  it('shows saddle height from saddle top to BB center and defaults to the inseam ratio', () => {
     for (const id of FIXTURE_IDS) {
       const model = modelForFixture(id)
       const saddleHeight = metric(model, 'saddleHeight')
@@ -126,16 +121,14 @@ describe('fit model for the test fixtures', () => {
       expect(saddleHeight.status).toBe('neutral')
       expect(saddleHeight.note).toBe('Saddle top to BB center')
 
-      // The reference heel contact point at 6 o'clock is on the pedal platform.
-      const heelContactReference = {
-        x: 0,
-        y: -model.bike.params.crankLength + PEDAL_STACK,
-      }
-      expect(distance(model.bike.saddleTop, heelContactReference)).toBeCloseTo(
-        model.rider.inseam,
-        6,
-      )
+      const expected = Math.round((model.rider.inseam * SADDLE_HEIGHT_INSEAM_RATIO) / 5) * 5
+      expect(saddleHeight.value).toBeCloseTo(expected, 6)
     }
+  })
+
+  it('matches a fitted saddle height for 173 cm height and 80.5 cm inseam', () => {
+    expect(solveSaddleHeightFromInseam({ height: 1730, inseam: 805 })).toBe(685)
+    expect(SADDLE_HEIGHT_INSEAM_RATIO).toBe(0.85)
   })
 
   it('limits saddle height so the leg is straight but reachable at the bottom pedal', () => {
@@ -179,7 +172,7 @@ describe('fit model for the test fixtures', () => {
     const state = fixtureState('road')
     const rider = fixtureRider('road')
     const autoMax = getMaxSaddleHeight(state, rider)
-    expect(autoMax).toBeCloseTo(696.86, 1)
+    expect(autoMax).toBeCloseTo(721.08, 1)
     expect(
       solveMaxSaddleHeight(
         { seatTubeAngle: 73.5, crankLength: 172.5, saddleForeAft: null },
@@ -193,31 +186,29 @@ describe('fit model for the test fixtures', () => {
 
     state.saddleForeAftOverride = 12
     const fixedMax = getMaxSaddleHeight(state, rider)
-    expect(fixedMax).toBeCloseTo(699.14, 1)
+    expect(fixedMax).toBeCloseTo(724.6, 1)
     expect(fixedMax).toBeLessThan(autoMax + 5)
 
     rider.inseam = 700
     expect(getMaxSaddleHeight(state, rider)).toBeLessThan(fixedMax)
   })
 
-  it('matches road fixture bar drop and the upright endurance and gravel bars', () => {
+  it('matches road fixture bar drop and the endurance and gravel bars', () => {
     const road = modelForFixture('road')
     const endurance = modelForFixture('endurance')
     const gravel = modelForFixture('gravel')
 
     const roadDrop = metric(road, 'barDrop')
-    expect(roadDrop.value).toBeCloseTo(28.9, 1)
+    expect(roadDrop.value).toBeCloseTo(50.8, 1)
     expect(roadDrop.status).toBe('ok')
 
     const enduranceDrop = metric(endurance, 'barDrop')
-    expect(enduranceDrop.value).toBeCloseTo(-31.1, 1)
+    expect(enduranceDrop.value).toBeCloseTo(-9.2, 1)
     expect(enduranceDrop.status).toBe('hint')
-    expect(enduranceDrop.hint).toBe('Bars sit above saddle')
 
     const gravelDrop = metric(gravel, 'barDrop')
-    expect(gravelDrop.value).toBeCloseTo(-27.8, 1)
+    expect(gravelDrop.value).toBeCloseTo(-12.5, 1)
     expect(gravelDrop.status).toBe('hint')
-    expect(gravelDrop.hint).toBe('Bars sit above saddle')
 
     expect(metric(road, 'reach').value).toBeCloseTo(road.bike.hood.x - road.bike.saddleTop.x, 6)
     expect(metric(road, 'reach').status).toBe('neutral')
@@ -234,7 +225,8 @@ describe('fit model for the test fixtures', () => {
       expect(pose.near.knee.x).toBeCloseTo(pose.near.pedal.x, 6)
       const foreAft = metric(model, 'saddleForeAft')
       expect(foreAft.value).toBeCloseTo(model.bike.params.saddleForeAft, 6)
-      expect(foreAft.value).toBeLessThan(0)
+      expect(foreAft.value).toBeGreaterThan(FIELD_LIMITS.saddleForeAft.min)
+      expect(foreAft.value).toBeLessThan(FIELD_LIMITS.saddleForeAft.max)
       expect(foreAft.unit).toBe('length')
       expect(foreAft.status).toBe('neutral')
       expect(foreAft.note).toBe('Positive forward of seat tube axis')
@@ -256,12 +248,12 @@ describe('fit model for the test fixtures', () => {
 
   it('reports the expected solved angles for the road fixture', () => {
     const road = modelForFixture('road')
-    expect(metric(road, 'kneeBottom').value).toBeCloseTo(140.6, 1)
-    expect(metric(road, 'hipTop').value).toBeCloseTo(62.6, 1)
+    expect(metric(road, 'kneeBottom').value).toBeCloseTo(145.7, 1)
+    expect(metric(road, 'hipTop').value).toBeCloseTo(61.9, 1)
     expect(metric(road, 'hipTop').status).toBe('ok')
-    expect(metric(road, 'elbowAngle').value).toBeCloseTo(154.9, 1)
+    expect(metric(road, 'elbowAngle').value).toBeCloseTo(155.3, 1)
     expect(metric(road, 'elbowAngle').status).toBe('ok')
-    expect(metric(road, 'backAngle').value).toBeCloseTo(40.25, 2)
+    expect(metric(road, 'backAngle').value).toBeCloseTo(37.5, 2)
   })
 })
 
@@ -292,7 +284,7 @@ describe('pedaling pose through a full crank turn', () => {
           y: leg.ankle.y - ankleHeight,
         }
         expect(metatarsalContact.x).toBeCloseTo(leg.pedal.x, 6)
-        expect(metatarsalContact.y).toBeCloseTo(leg.pedal.y + PEDAL_STACK, 6)
+        expect(metatarsalContact.y).toBeCloseTo(leg.pedal.y + PEDAL_STACK + SHOE_STACK, 6)
         // The heel sits behind the pedal, not on it.
         expect(leg.ankle.x - model.body.heelBack).toBeLessThan(leg.pedal.x)
         expect(distance(hip, leg.knee)).toBeCloseTo(thigh, 6)

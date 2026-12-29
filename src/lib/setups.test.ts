@@ -409,9 +409,9 @@ describe('editor metadata and summaries', () => {
   it('formats saved setup summaries in the active display units with the global rider', () => {
     const road = toSavedSetup(fixtureState('road'))
     const rider = fixtureRider('road')
-    expect(getSavedSetupSummary(road, 'metric', rider)).toBe('656 mm saddle · 990 mm wheelbase')
+    expect(getSavedSetupSummary(road, 'metric', rider)).toBe('690 mm saddle · 990 mm wheelbase')
     expect(getSavedSetupSummary(road, 'metric', { height: 1750, inseam: 700 })).not.toBe(
-      '656 mm saddle · 990 mm wheelbase',
+      '690 mm saddle · 990 mm wheelbase',
     )
 
     road.saddleOverride = 680

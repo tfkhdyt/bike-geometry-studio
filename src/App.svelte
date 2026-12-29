@@ -245,7 +245,7 @@
     if (setup.saddleOverride !== null) {
       return `Manual; auto follows ${formatRiderInseam(rider.inseam, setup.units)} inseam`
     }
-    return 'Saddle top to BB center; follows inseam at heel on 6 o’clock pedal'
+    return 'Saddle top to BB center; follows 0.85 × inseam, rounded to 5 mm'
   })
   // Display crank angle clockwise from forward (0 forward, 90 bottom, 180 back, 270 top).
   const crankDisplay = $derived(
@@ -846,7 +846,7 @@
               kind="rider"
               units={setup.units}
               error={riderError}
-              hint="Sets default saddle height from the heel on the 6 o’clock pedal"
+              hint="Sets default saddle height at 0.85 × inseam, rounded to 5 mm"
               onchange={(value) => setRider('inseam', value)}
             />
           </div>
