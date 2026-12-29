@@ -686,25 +686,55 @@
 
     const S = g.saddleTop
     const sp = (dx: number, dy: number): Vec2 => add(S, dx, dy)
+    // Side profile of a road saddle: a deep, rounded tail, a sculpted waist
+    // over the rails, and a long, slim nose. The top surface touches the
+    // saddle-height datum along the sit zone.
     const saddlePath = [
-      `M ${xy(sp(-150, -22))}`,
-      `C ${xy(sp(-156, -15))} ${xy(sp(-149, -7))} ${xy(sp(-134, -2))}`,
-      `C ${xy(sp(-112, 0))} ${xy(sp(-80, 0))} ${xy(sp(-48, 0))}`,
-      `C ${xy(sp(4, 0))} ${xy(sp(62, -1))} ${xy(sp(104, -4))}`,
-      `C ${xy(sp(128, -6))} ${xy(sp(146, -11))} ${xy(sp(154, -20))}`,
-      `C ${xy(sp(159, -27))} ${xy(sp(153, -34))} ${xy(sp(140, -35))}`,
-      `C ${xy(sp(120, -36))} ${xy(sp(96, -36))} ${xy(sp(74, -34))}`,
-      `C ${xy(sp(60, -32))} ${xy(sp(48, -28))} ${xy(sp(30, -28))}`,
-      `C ${xy(sp(10, -28))} ${xy(sp(-4, -32))} ${xy(sp(-20, -35))}`,
-      `C ${xy(sp(-44, -36))} ${xy(sp(-70, -36))} ${xy(sp(-92, -36))}`,
-      `C ${xy(sp(-120, -37))} ${xy(sp(-141, -32))} ${xy(sp(-150, -22))}`,
+      `M ${xy(sp(-132, -4))}`,
+      `C ${xy(sp(-141, -10))} ${xy(sp(-143, -23))} ${xy(sp(-133, -32))}`,
+      `C ${xy(sp(-124, -41))} ${xy(sp(-104, -44))} ${xy(sp(-82, -43))}`,
+      `C ${xy(sp(-62, -42))} ${xy(sp(-46, -36))} ${xy(sp(-33, -27))}`,
+      `C ${xy(sp(-24, -21))} ${xy(sp(-8, -15))} ${xy(sp(10, -15))}`,
+      `C ${xy(sp(28, -15))} ${xy(sp(40, -20))} ${xy(sp(56, -23.5))}`,
+      `C ${xy(sp(78, -27.5))} ${xy(sp(104, -28.5))} ${xy(sp(122, -28.5))}`,
+      `C ${xy(sp(133, -28.5))} ${xy(sp(141, -25))} ${xy(sp(143, -18.5))}`,
+      `C ${xy(sp(144.5, -13))} ${xy(sp(139, -9.5))} ${xy(sp(128, -8.5))}`,
+      `C ${xy(sp(102, -5.5))} ${xy(sp(76, -3))} ${xy(sp(48, -2))}`,
+      `C ${xy(sp(20, -1))} ${xy(sp(-10, 0))} ${xy(sp(-34, 0))}`,
+      `C ${xy(sp(-62, 0))} ${xy(sp(-92, -1))} ${xy(sp(-112, 0))}`,
+      `C ${xy(sp(-123, -0.5))} ${xy(sp(-129, -2))} ${xy(sp(-132, -4))}`,
       'Z',
     ].join(' ')
     const saddleHighlightPath = [
-      `M ${xy(sp(-126, -8))}`,
-      `C ${xy(sp(-94, -5))} ${xy(sp(48, -6))} ${xy(sp(94, -9))}`,
-      `C ${xy(sp(118, -10))} ${xy(sp(136, -14))} ${xy(sp(147, -21))}`,
+      `M ${xy(sp(-110, -5.5))}`,
+      `C ${xy(sp(-68, -2.8))} ${xy(sp(-14, -2))} ${xy(sp(38, -3.4))}`,
+      `C ${xy(sp(76, -4.8))} ${xy(sp(108, -7.5))} ${xy(sp(128, -12.5))}`,
     ].join(' ')
+    const saddleSeamPath = [
+      `M ${xy(sp(-119, -33))}`,
+      `C ${xy(sp(-96, -39))} ${xy(sp(-69, -38))} ${xy(sp(-51, -30.5))}`,
+      `C ${xy(sp(-39, -24.5))} ${xy(sp(-20, -17.5))} ${xy(sp(4, -16.5))}`,
+      `C ${xy(sp(22, -15.8))} ${xy(sp(37, -19.5))} ${xy(sp(55, -22.5))}`,
+      `C ${xy(sp(79, -26))} ${xy(sp(104, -26.7))} ${xy(sp(123, -26))}`,
+    ].join(' ')
+    // Rails sweep under the shell from the tail to the nose. The clamp wraps
+    // the rails at the seatpost head.
+    const saddleRailPath = [
+      `M ${xy(sp(-90, -38))}`,
+      `C ${xy(sp(-64, -37.5))} ${xy(sp(-28, -25.5))} ${xy(sp(4, -25))}`,
+      `C ${xy(sp(30, -24.5))} ${xy(sp(64, -25.8))} ${xy(sp(104, -24.8))}`,
+    ].join(' ')
+    const clamp = g.seatpostClamp
+    const saddleClampPath = tubePath(
+      add(clamp, -21, 0),
+      add(clamp, 21, 0),
+      17,
+      17,
+      true,
+      true,
+    )
+    const saddleClampHighlightPath = `M ${xy(add(clamp, -18, 4.3))} L ${xy(add(clamp, 18, 4.3))}`
+    const saddleBolts = [-7, 7].map((dx) => add(clamp, dx, -1))
 
     const spacerTicks: Array<[Vec2, Vec2]> = []
     const maxTick = Math.floor(g.params.headsetSpacer / 10)
@@ -775,6 +805,11 @@
       forkHighlightPath,
       saddlePath,
       saddleHighlightPath,
+      saddleSeamPath,
+      saddleRailPath,
+      saddleClampPath,
+      saddleClampHighlightPath,
+      saddleBolts,
       spacerTicks,
       spiderArms,
       helmetPath,
@@ -1046,14 +1081,20 @@
   <!-- Seatpost and saddle -->
   <path class="frame-seatpost" d={bikeDetails.seatpostPath} />
   <path class="frame-highlight" d={bikeDetails.seatpostHighlightPath} />
-  <circle
-    class="saddle-clamp"
-    cx={round(g.seatpostClamp.x)}
-    cy={round(-g.seatpostClamp.y)}
-    r="9"
-  />
+  <path class="saddle-rail" d={bikeDetails.saddleRailPath} />
+  <path class="saddle-clamp" d={bikeDetails.saddleClampPath} />
+  <path class="saddle-clamp-highlight" d={bikeDetails.saddleClampHighlightPath} />
+  {#each bikeDetails.saddleBolts as bolt, index (index)}
+    <circle
+      class="saddle-bolt"
+      cx={round(bolt.x)}
+      cy={round(-bolt.y)}
+      r="2.5"
+    />
+  {/each}
   <path class="saddle-shape" d={bikeDetails.saddlePath} />
   <path class="saddle-highlight" d={bikeDetails.saddleHighlightPath} />
+  <path class="saddle-seam" d={bikeDetails.saddleSeamPath} />
 
   <!-- Spacers, stem, and drop bar -->
   {#if g.params.headsetSpacer > 0}

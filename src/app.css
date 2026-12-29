@@ -1571,21 +1571,45 @@ a {
   stroke-width: 10;
 }
 
+.saddle-rail {
+  fill: none;
+  stroke: var(--ink-soft);
+  stroke-width: 5.5;
+  stroke-linecap: round;
+}
+
 .saddle-shape {
   fill: var(--ink);
 }
 
 .saddle-highlight {
   fill: none;
-  stroke: rgba(250, 246, 237, 0.28);
-  stroke-width: 3.2;
+  stroke: rgba(250, 246, 237, 0.26);
+  stroke-width: 3;
+  stroke-linecap: round;
+}
+
+.saddle-seam {
+  fill: none;
+  stroke: rgba(250, 246, 237, 0.2);
+  stroke-width: 2;
   stroke-linecap: round;
 }
 
 .saddle-clamp {
+  fill: var(--ink);
+}
+
+.saddle-clamp-highlight {
+  fill: none;
+  stroke: rgba(250, 246, 237, 0.22);
+  stroke-width: 1.8;
+  stroke-linecap: round;
+}
+
+.saddle-bolt {
   fill: var(--paper-raised);
-  stroke: var(--ink);
-  stroke-width: 5;
+  opacity: 0.42;
 }
 
 .bar-clamp {
