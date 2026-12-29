@@ -4,6 +4,7 @@
     DRAWING_VIEW,
     PEDAL_STACK,
     SHOE_STACK,
+    STEM_CLAMP_STACK,
     groundAnchorSvgShift,
     type BikeGeometry,
     type Vec2,
@@ -577,17 +578,43 @@
     const headTubePath = tubePath(g.headTubeBottom, g.headTubeTop, 32, 32)
     const lowerHeadsetPath = tubePath(g.headTubeBottom, g.forkCrown, 28, 26)
     const seatpostPath = tubePath(g.seatTubeTop, g.seatpostClamp, 14, 13, false, true)
+    const stemClampHalfWidth = 13
+    const stemHalfWidth = 12
+    const steererFront = {
+      x: g.forkUpDirection.y,
+      y: -g.forkUpDirection.x,
+    }
+    const stemNormal = normalFromTangent(g.stemDirection)
+    const steererAlongStemNormal =
+      g.forkUpDirection.x * stemNormal.x + g.forkUpDirection.y * stemNormal.y
+    const frontAlongStemNormal =
+      steererFront.x * stemNormal.x + steererFront.y * stemNormal.y
+    // Trim the collar top to the stem top edge so a zero spacer stack reads as
+    // the stem sitting on the head tube instead of a collar nub above it.
+    const stemClampTopOffset = Math.min(
+      30,
+      Math.max(
+        4,
+        (stemHalfWidth - stemClampHalfWidth * frontAlongStemNormal) /
+          steererAlongStemNormal,
+      ),
+    )
     const stemClampTop = add(
       g.stemClamp,
-      g.forkUpDirection.x * 17,
-      g.forkUpDirection.y * 17,
+      g.forkUpDirection.x * stemClampTopOffset,
+      g.forkUpDirection.y * stemClampTopOffset,
     )
     const stemClampBottom = add(
       g.stemClamp,
-      -g.forkUpDirection.x * 13,
-      -g.forkUpDirection.y * 13,
+      -g.forkUpDirection.x * STEM_CLAMP_STACK,
+      -g.forkUpDirection.y * STEM_CLAMP_STACK,
     )
-    const stemCollarPath = tubePath(stemClampBottom, stemClampTop, 26, 26)
+    const stemCollarPath = tubePath(
+      stemClampBottom,
+      stemClampTop,
+      stemClampHalfWidth * 2,
+      stemClampHalfWidth * 2,
+    )
     const stemPath = tubePath(g.stemClamp, g.barClamp, 24, 20, false, true)
 
     const chainstayHighlightPath = tubeHighlightPath(g.bb, g.rearAxle, 17, 10, 0.12, 0.05, 0.2)

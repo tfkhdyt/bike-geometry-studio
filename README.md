@@ -88,7 +88,7 @@ forkOffset = sin(HTA) * (frontCentre - frameReach) - cos(HTA) * (frameStack - bb
 
 An offset outside 40-60 mm shows an amber note. Offsets outside -25 to 125 mm are not drawn. A solved fork length outside 330 to 480 mm shows an amber note. A non-positive solved fork length is an error.
 
-- **Spacers** sit on the steering axis between the head tube top and the stem clamp.
+- **Spacers** sit on the steering axis between the head tube top and the stem clamp base. The stem clamp center sits 15 mm above the spacer stack, so a 0 mm spacer puts the stem clamp base directly on the head tube top.
 - **Stem** clamps at the steerer and points at `90 - HTA + stemAngle` degrees from horizontal.
 - **Hood contact** is the bar clamp plus the hood forward offset and hood rise.
 - **Bar drop** is the vertical distance from the saddle top down to the top of the handlebar at the stem clamp: `saddleTop.y - (barClamp.y + 15.9)`. The 15.9 mm offset is half of a common 31.8 mm handlebar clamp diameter. A negative value means the handlebar top sits above the saddle.

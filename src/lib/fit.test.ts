@@ -199,15 +199,15 @@ describe('fit model for the test fixtures', () => {
     const gravel = modelForFixture('gravel')
 
     const roadDrop = metric(road, 'barDrop')
-    expect(roadDrop.value).toBeCloseTo(50.8, 1)
+    expect(roadDrop.value).toBeCloseTo(36.4, 1)
     expect(roadDrop.status).toBe('ok')
 
     const enduranceDrop = metric(endurance, 'barDrop')
-    expect(enduranceDrop.value).toBeCloseTo(-9.2, 1)
+    expect(enduranceDrop.value).toBeCloseTo(-23.5, 1)
     expect(enduranceDrop.status).toBe('hint')
 
     const gravelDrop = metric(gravel, 'barDrop')
-    expect(gravelDrop.value).toBeCloseTo(-12.5, 1)
+    expect(gravelDrop.value).toBeCloseTo(-26.7, 1)
     expect(gravelDrop.status).toBe('hint')
 
     expect(metric(road, 'reach').value).toBeCloseTo(road.bike.hood.x - road.bike.saddleTop.x, 6)
@@ -249,11 +249,11 @@ describe('fit model for the test fixtures', () => {
   it('reports the expected solved angles for the road fixture', () => {
     const road = modelForFixture('road')
     expect(metric(road, 'kneeBottom').value).toBeCloseTo(145.7, 1)
-    expect(metric(road, 'hipTop').value).toBeCloseTo(61.9, 1)
+    expect(metric(road, 'hipTop').value).toBeCloseTo(63.4, 1)
     expect(metric(road, 'hipTop').status).toBe('ok')
-    expect(metric(road, 'elbowAngle').value).toBeCloseTo(155.3, 1)
+    expect(metric(road, 'elbowAngle').value).toBeCloseTo(155.4, 1)
     expect(metric(road, 'elbowAngle').status).toBe('ok')
-    expect(metric(road, 'backAngle').value).toBeCloseTo(37.5, 2)
+    expect(metric(road, 'backAngle').value).toBeCloseTo(39, 2)
   })
 })
 

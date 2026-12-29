@@ -5,6 +5,7 @@ import {
   FIELD_LIMITS,
   GROUND_ANCHOR_Y,
   RAD,
+  STEM_CLAMP_STACK,
   WHEEL_STANDARDS,
   getWheelStandard,
   groundAnchorSvgShift,
@@ -147,7 +148,20 @@ describe('solveGeometry for the test fixtures', () => {
       expect(g.saddleTop.y).toBeCloseTo(g.seatTubeToSaddle * Math.sin(phi), 6)
       expect(Math.hypot(g.saddleTop.x, g.saddleTop.y)).toBeCloseTo(params.saddleHeight, 6)
 
-      // Stem and hood position.
+      // Stem and hood position. The clamp center sits one stem clamp stack
+      // above the top of the spacer stack.
+      const spacerTop = {
+        x: g.headTubeTop.x + params.headsetSpacer * g.forkUpDirection.x,
+        y: g.headTubeTop.y + params.headsetSpacer * g.forkUpDirection.y,
+      }
+      expect(g.stemClamp.x - spacerTop.x).toBeCloseTo(
+        STEM_CLAMP_STACK * g.forkUpDirection.x,
+        6,
+      )
+      expect(g.stemClamp.y - spacerTop.y).toBeCloseTo(
+        STEM_CLAMP_STACK * g.forkUpDirection.y,
+        6,
+      )
       expect(Math.hypot(g.barClamp.x - g.stemClamp.x, g.barClamp.y - g.stemClamp.y)).toBeCloseTo(
         params.stemLength,
         6,

@@ -111,6 +111,9 @@ export const SHOE_STACK = 25
 /** Half of a common 31.8 mm road handlebar clamp diameter. */
 export const HANDLEBAR_CLAMP_RADIUS = 15.9
 
+/** Distance along the steering axis from the spacer stack top to the stem clamp center. */
+export const STEM_CLAMP_STACK = 15
+
 /**
  * Fixed drawing frame in side-view coordinates (millimetres relative to the BB).
  * Every BikeCanvas uses this viewBox, so setup, rider, callouts, and comparison
@@ -451,8 +454,8 @@ export function solveGeometry(
   }
 
   const stemClamp: Vec2 = {
-    x: headTubeTop.x + params.headsetSpacer * up.x,
-    y: headTubeTop.y + params.headsetSpacer * up.y,
+    x: headTubeTop.x + (params.headsetSpacer + STEM_CLAMP_STACK) * up.x,
+    y: headTubeTop.y + (params.headsetSpacer + STEM_CLAMP_STACK) * up.y,
   }
 
   // Stem angle is rise from a line square to the steerer. Positive values point up.

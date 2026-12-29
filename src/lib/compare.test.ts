@@ -34,7 +34,7 @@ describe('compare sides', () => {
     expect(road.model?.bike.forkLength).toBeCloseTo(370, 6)
     expect(road.model?.bike.forkOffset).toBeCloseTo(45.09, 1)
     expect(road.model?.bike.effectiveTopTube).toBeCloseTo(555, 6)
-    expect(road.model?.metrics.find((metric) => metric.id === 'barDrop')?.value).toBeCloseTo(50.8, 1)
+    expect(road.model?.metrics.find((metric) => metric.id === 'barDrop')?.value).toBeCloseTo(36.4, 1)
     expect(road.model?.metrics.find((metric) => metric.id === 'saddleForeAft')?.value).toBeCloseTo(-9.39, 1)
     expect(road.summary).toBe('1.42 stack/reach · 554 mm stack · 391 mm reach')
 
